@@ -161,7 +161,7 @@ html[data-theme="dark"] .haptic-settings{background:#38273f;border-color:#65486f
 /* Expanded mechanics: readable cell overlays without external assets. */
 .cell.frozen{box-shadow:inset 0 0 0 3px #9ee8ff,0 0 10px #8edcff88}
 .cell.frozen .candy-art{filter:saturate(.55) brightness(1.15) drop-shadow(0 0 4px #b9f2ff)}
-.frozen-overlay{position:absolute;inset:0;display:grid;place-items:center;color:#e8fcff;font-size:25px;text-shadow:0 0 8px #48bfff,0 2px 0 #5aa9d8;pointer-events:none;z-index:5;animation:ice-shimmer 2.4s ease-in-out infinite}
+.frozen-overlay{position:absolute;inset:0;display:grid;place-items:center;color:#e8fcff;font-size:25px;text-shadow:0 0 8px #48bfff,0 2px 0 #5aa9d8;pointer-events:none;z-index:5}
 .cell.crate{background:repeating-linear-gradient(135deg,#b58a68 0 8px,#8d624c 8px 16px);box-shadow:inset 0 0 0 3px #6e493b,0 2px 0 #5d3d32;opacity:1}
 .cell.crate:hover{background:repeating-linear-gradient(135deg,#c49a74 0 8px,#966a50 8px 16px)}
 .crate-block{font-size:30px;color:#f4d2a5;text-shadow:0 3px 0 #67453a;pointer-events:none}
@@ -174,14 +174,12 @@ html[data-theme="dark"] .haptic-settings{background:#38273f;border-color:#65486f
 .wheel-open{margin-top:5px;padding-top:8px;color:#d26aa7}
 .wheel-visual{width:190px;height:190px;margin:4px auto 16px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(#ff8fbd 0 45deg,#ffd76e 45deg 90deg,#8ed6ff 90deg 135deg,#b68af5 135deg 180deg,#8ee4c0 180deg 225deg,#ff8fbd 225deg 270deg,#ffd76e 270deg 315deg,#b68af5 315deg 360deg);border:9px solid #fff;box-shadow:0 0 0 4px #d8b5ef,0 8px 0 #b183d2,0 12px 25px #9d62bd33;position:relative}
 .wheel-visual:before{content:'';position:absolute;inset:18px;border-radius:50%;border:2px dashed #fff9}
-.wheel-spin{width:62px;height:62px;border-radius:50%;display:grid;place-items:center;background:#fff8dc;color:#e58bb5;font-size:35px;box-shadow:0 4px 0 #d49ac0;animation:wheel-glow 2s ease-in-out infinite}
+.wheel-spin{width:62px;height:62px;border-radius:50%;display:grid;place-items:center;background:#fff8dc;color:#e58bb5;font-size:35px;box-shadow:0 4px 0 #d49ac0}
 .wheel-description{text-align:center;max-width:360px;margin:0 auto 15px}
 .wheel-actions{display:grid;grid-template-columns:1fr;gap:9px}
 .wheel-actions button{width:100%;min-height:43px}
 .wheel-last{text-align:center;margin-top:14px;color:#a36bc2;font-size:11px}
 .quest-locked{opacity:.68}
-@keyframes ice-shimmer{0%,100%{opacity:.65;transform:scale(.9) rotate(-8deg)}50%{opacity:1;transform:scale(1.08) rotate(8deg)}}
-@keyframes wheel-glow{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(8deg)}}
 html[data-theme="dark"] .cell.frozen{box-shadow:inset 0 0 0 3px #8ed6ff,0 0 12px #8ed6ff55}
 html[data-theme="dark"] .cell.crate{background:repeating-linear-gradient(135deg,#76543f 0 8px,#51382f 8px 16px);box-shadow:inset 0 0 0 3px #2d211f}
 html[data-theme="dark"] .level-node-expanded{background:#51365f;color:#ead2f7;border-color:#76528a;box-shadow:0 3px 0 #2e2039}

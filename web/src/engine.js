@@ -274,7 +274,14 @@
       copy[p.r][p.c]=null;
     }
     const drops=[];
-    if (!game) {
+    // Levels 1–60 use the original gravity and drop metadata. In particular,
+    // unchanged candies must not receive a falling animation after a match.
+    const gravityBarriers=!!game&&(
+      frozenHits.length>0||
+      Object.values(game.crates||{}).some(value=>Number(value)>0)||
+      Object.values(game.frozen||{}).some(value=>Number(value)>0)
+    );
+    if (!gravityBarriers) {
       for(let c=0;c<SIZE;c++) {
         let write=SIZE-1;
         for(let r=SIZE-1;r>=0;r--) if(copy[r][c]) {if(r!==write) {copy[write][c]=copy[r][c];copy[r][c]=null;drops.push({r:write,c,distance:write-r});}write--;}
@@ -294,12 +301,13 @@
         const end=r-1;
         if(end>=start) {
           const cells=[];
-          for(let y=end;y>=start;y--) if(copy[y][c]) cells.push(copy[y][c]);
+          for(let y=end;y>=start;y--) if(copy[y][c]) cells.push({piece:copy[y][c],from:y});
           for(let y=start;y<=end;y++) copy[y][c]=null;
           let write=end;
-          for(const piece of cells) {
+          for(const {piece,from} of cells) {
             copy[write][c]=piece;
-            drops.push({r:write,c,distance:Math.max(1,end-write)});
+            // Only a real move is a drop; stationary candies stay still.
+            if(write!==from) drops.push({r:write,c,distance:write-from});
             write--;
           }
           for(let y=write;y>=start;y--) {
