@@ -20,7 +20,8 @@
   ];
   const modal = $('#onlineModal');
   const modalContent = $('#onlineModalContent');
-  let enabled = remoteHost ? true : readStorage(enabledKey) === '1';
+  // Only an explicit switch/join writes this opt-in. Invites and tokens are data.
+  let enabled = readStorage(enabledKey) === '1';
   let modalKind = null;
   let hostSnapshot = null;
   let hostLoadedMatch = null;
@@ -42,9 +43,9 @@
   let lastGuestGame = '';
   let guestErrorShown = false;
   let guestOutageToastShown = false;
-  let guestOfflineMode = false;
+  let guestOfflineMode = !enabled;
   let guestOfflineAvailable = false;
-  let guestConnectionState = guestToken ? 'reconnecting' : 'offline';
+  let guestConnectionState = enabled && guestToken ? 'reconnecting' : 'offline';
   let guestSseSupported = false;
   let guestEvents = null;
   let guestReconnectTimer = null;
@@ -61,6 +62,21 @@
   let installAvailable = !!window.CandyPWA?.hasPrompt?.();
   let pwaInstalled = readStorage('candy-bloom-pwa-installed') === '1';
 
+  function grantOnlineOptIn() {
+    enabled = true;
+    guestOfflineMode = false;
+    writeStorage(enabledKey, '1');
+  }
+  function revokeOnlineOptIn() {
+    enabled = false;
+    guestOfflineMode = true;
+    writeStorage(enabledKey, '0');
+    clearTimeout(guestReconnectTimer); guestReconnectTimer = null;
+    clearTimeout(savedAddressRetryTimer); savedAddressRetryTimer = null;
+    if (guestEvents) { guestEvents.close(); guestEvents = null; }
+    window.CandyBloom.setNetworkActive(false);
+    renderOpponent(null, isHost ? 'host' : 'guest');
+  }
   function readStorage(key) { try { return localStorage.getItem(key); } catch { return null; } }
   function writeStorage(key, value) { try { if (value == null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch {} }
   function normalizeServerUrl(value) {
@@ -149,6 +165,8 @@
   }
   function statusClass(active, connected) { return active ? connected ? 'online' : 'waiting' : 'offline'; }
   function openOnlineModal(kind, html) {
+    // Settings and online connection are different steps, not stacked modals.
+    if ($('#modal') && !$('#modal').hidden) window.CandyBloom?.closeModal?.();
     modalKind = kind; modalContent.innerHTML = html; modal.hidden = false; document.body.style.overflow = 'hidden';
     setTimeout(() => { const close = $('.online-close', modal); if (close) close.focus(); }, 0);
   }
@@ -180,7 +198,7 @@
     closeOnlineModal(); toast('Профиль сохранён', currentProfile.avatar);
     if (next === 'host-start') startHost();
     else if (next === 'guest-join') { showGuestPending('Профиль сохранён. Отправляем запрос…'); joinGuest(); }
-    else if ((isHost && hostSnapshot?.active) || guestToken) { if (isHost) sendHostState(true); else reconnectGuest(); }
+    else if (enabled && ((isHost && hostSnapshot?.active) || guestToken)) { if (isHost) sendHostState(true); else reconnectGuest(); }
   }
   function showError(message) {
     openOnlineModal('error', `<h2 id="onlineModalTitle">Сетевая игра</h2><div class="online-error">${esc(message || 'Неизвестная ошибка')}</div><div class="online-actions"><button class="secondary-button" data-online-action="close">Закрыть</button></div>`);
@@ -406,8 +424,8 @@
     if (qr) { qr.hidden = !enabled; const text = hostSnapshot && hostSnapshot.active ? 'Открыть подключение' : 'Показать QR код'; if (qr.textContent !== text) qr.textContent = text; }
     if (status) {
       const text = isHost
-        ? (!enabled ? 'Выключено • только Wi-Fi' : hostSnapshot && hostSnapshot.active ? (renderSite ? 'Сеанс активен • Render' : 'Сеанс активен • только Wi-Fi') : (renderSite ? 'Включено • создайте ссылку для соперника' : 'Включено • сервер запустится с QR'))
-        : guestOfflineMode ? 'Офлайн-режим • сохранённая онлайн-сессия не удалена'
+        ? (!enabled ? 'Офлайн по умолчанию • онлайн включается вручную' : hostSnapshot && hostSnapshot.active ? (renderSite ? 'Сеанс активен • Render' : 'Сеанс активен • только Wi-Fi') : (renderSite ? 'Включено • создайте ссылку для соперника' : 'Включено • сервер запустится с QR'))
+        : guestOfflineMode ? 'Офлайн по умолчанию • нажмите «Присоединиться» для онлайн'
         : guestConnectionState === 'reconnecting' ? 'Сервер недоступен • можно переподключиться или играть офлайн'
         : (guestToken ? 'Сохранённая сессия • можно переподключиться' : 'Офлайн-игра • присоединение по сохранённому адресу');
       if (status.textContent !== text) status.textContent = text;
@@ -418,19 +436,20 @@
     if (offline) offline.hidden = !guestOfflineAvailable || guestOfflineMode;
     const join = row.querySelector('[data-online-action="join"]');
     if (join) {
-      const text = guestOfflineMode ? 'Вернуться в онлайн' : guestToken ? 'Переподключиться' : 'Присоединиться к игре';
+      const text = enabled && guestOfflineMode ? 'Вернуться в онлайн' : guestToken ? 'Переподключиться' : 'Присоединиться к игре';
       if (join.textContent !== text) join.textContent = text;
     }
   }
   async function startHost() {
-    if (!isHost || !enabled) return;
+    if (!isHost) return;
+    grantOnlineOptIn();
     if (!currentProfile) { openProfileModal('host-start'); return; }
     window.CandyBloom.setNetworkProfile?.(currentProfile);
     if (window.CandyBloom.isBusy()) { toast('Дождитесь окончания хода'); return; }
     const level = window.CandyBloom.getState().game.level || 1;
-    const resumeSaved = !!(hostSnapshot && hostSnapshot.persistent && hostSnapshot.onlineEnabled
+    const resumeSaved = !!(hostSnapshot && hostSnapshot.persistent
       && (hostSnapshot.sessionSaved || hostSnapshot.match));
-    const result = await nativeAction(resumeSaved ? 'resume' : 'start', resumeSaved ? {} : {level, persistent:true});
+    const result = await nativeAction(resumeSaved ? 'resume' : 'start', resumeSaved ? {userInitiated:true} : {level, persistent:true, userInitiated:true});
     if (!result || result.ok === false) { showError(result && result.error || (remoteHost ? 'Не удалось запустить Render-сервер' : 'Не удалось запустить Wi-Fi сервер')); return; }
     hostSnapshot = result;
     if (!result.active) {
@@ -466,6 +485,12 @@
   function renderHost(snapshot) {
     if (!snapshot) return;
     hostSnapshot = snapshot;
+    if (!enabled) {
+      window.CandyBloom.setNetworkActive(false);
+      renderOpponent(null, 'host');
+      updateSettingsRow();
+      return;
+    }
     if (snapshot.active && !currentProfile && modalKind !== 'profile') openProfileModal();
     window.CandyBloom.setNetworkActive(!!snapshot.active);
     if (currentProfile) window.CandyBloom.setNetworkProfile?.(currentProfile);
@@ -504,11 +529,11 @@
   }
   function scheduleSavedAddressProbe(delay = 5000) {
     clearTimeout(savedAddressRetryTimer); savedAddressRetryTimer = null;
-    if (isHost || guestOfflineMode || !readSavedServer()?.baseUrl || guestToken || guestInvite) return;
+    if (!enabled || isHost || guestOfflineMode || !readSavedServer()?.baseUrl || guestToken || guestInvite) return;
     savedAddressRetryTimer = setTimeout(probeSavedServer, delay);
   }
   async function probeSavedServer() {
-    if (isHost || guestOfflineMode || savedAddressProbeBusy) return;
+    if (!enabled || isHost || guestOfflineMode || savedAddressProbeBusy) return;
     const saved = readSavedServer();
     if (!saved?.baseUrl || guestToken || guestInvite) return;
     savedAddressProbeBusy = true;
@@ -543,15 +568,16 @@
     return guestConnectionState === 'waiting';
   }
   function scheduleGuestReconnect() {
-    if (guestReconnectTimer) return;
+    if (!enabled || guestReconnectTimer) return;
     guestReconnectTimer = setTimeout(() => {
       guestReconnectTimer = null;
+      if (!enabled) return;
       if (guestToken || guestInvite) reconnectGuest();
       else scheduleSavedAddressProbe(2500);
     }, 2500);
   }
   function handleGuestNetworkError(error) {
-    if (isHost || guestOfflineMode) return;
+    if (!enabled || isHost || guestOfflineMode) return;
     guestOfflineAvailable = true;
     if (modalKind === 'guest') closeOnlineModal();
     if (!guestErrorShown) {
@@ -568,9 +594,10 @@
     scheduleGuestReconnect();
   }
   function reconnectGuest(manual = false) {
+    if (!manual && !enabled) return;
     if (isHost || (guestOfflineMode && !manual)) return;
     if (manual) {
-      guestOfflineMode = false;
+      grantOnlineOptIn();
       guestErrorShown = false;
       guestOutageToastShown = false;
       clearTimeout(guestReconnectTimer); guestReconnectTimer = null;
@@ -585,9 +612,10 @@
   }
   function goOffline() {
     if (isHost) return;
+    revokeOnlineOptIn();
     // Keep the approved session in storage, but stop all automatic network
     // activity. The current board becomes an ordinary single-player game.
-    guestOfflineMode = true; guestOfflineAvailable = false;
+    guestOfflineAvailable = false;
     guestJoinPending = false; guestErrorShown = false; guestOutageToastShown = false;
     clearTimeout(guestReconnectTimer); guestReconnectTimer = null;
     clearTimeout(savedAddressRetryTimer); savedAddressRetryTimer = null;
@@ -599,7 +627,7 @@
     toast('Офлайн-режим включён. Сохранённая онлайн-сессия осталась в настройках.');
   }
   async function joinGuest() {
-    if (isHost || guestOfflineMode || guestJoinStarted) return;
+    if (!enabled || isHost || guestOfflineMode || guestJoinStarted) return;
     if (guestToken) { reconnectGuest(); return; }
     if (!guestInvite) { openJoinModal(); return; }
     if (!currentProfile) { guestJoinPending = false; openProfileModal('guest-join'); return; }
@@ -617,7 +645,7 @@
     } finally { guestJoinStarted = false; }
   }
   function connectGuestEvents() {
-    if (isHost || guestOfflineMode || !guestSseSupported || !guestToken || !window.EventSource) return;
+    if (!enabled || isHost || guestOfflineMode || !guestSseSupported || !guestToken || !window.EventSource) return;
     if (guestEvents) guestEvents.close();
     const query = new URLSearchParams(); query.set('deviceId', guestDeviceId); query.set('token', guestToken);
     const events = new EventSource(apiBase + '/api/events?' + query.toString()); guestEvents = events;
@@ -638,7 +666,7 @@
     };
   }
   async function pollGuest() {
-    if (isHost || guestOfflineMode || guestPollBusy || (!guestToken && !(guestInvite && guestJoinPending && currentProfile))) return;
+    if (!enabled || isHost || guestOfflineMode || guestPollBusy || (!guestToken && !(guestInvite && guestJoinPending && currentProfile))) return;
     guestPollBusy = true;
     try {
       const query = new URLSearchParams(); query.set('deviceId', guestDeviceId);
@@ -659,7 +687,7 @@
     } finally { guestPollBusy = false; }
   }
   function handleGuestMatch(match) {
-    if (!match || guestOfflineMode) return;
+    if (!enabled || !match || guestOfflineMode) return;
     if (!currentProfile) { if (modalKind !== 'profile') openProfileModal(); return; }
     window.CandyBloom.setNetworkActive(true);
     if (currentProfile) window.CandyBloom.setNetworkProfile?.(currentProfile);
@@ -678,7 +706,7 @@
     }
   }
   async function sendGuestState(force = false) {
-    if (isHost || guestOfflineMode || !guestToken || guestSending) { if (guestSending) guestDirty = true; return; }
+    if (!enabled || isHost || guestOfflineMode || !guestToken || guestSending) { if (guestSending) guestDirty = true; return; }
     if (window.CandyBloom.isBusy()) return;
     const game = window.CandyBloom.getState().game, serialized = JSON.stringify(game);
     if (!force && serialized === lastGuestGame) return;
@@ -692,7 +720,7 @@
     finally { guestSending = false; if (guestDirty && !guestOfflineMode) { guestDirty = false; sendGuestState(true); } }
   }
   function guestFailed(error) {
-    if (guestOfflineMode) return;
+    if (!enabled || guestOfflineMode) return;
     guestErrorShown = true; guestOfflineAvailable = true;
     clearTimeout(guestReconnectTimer); guestReconnectTimer = null;
     clearTimeout(savedAddressRetryTimer); savedAddressRetryTimer = null;
@@ -702,21 +730,37 @@
     window.CandyBloom.setNetworkActive(false);
     renderOpponent(null, 'guest'); showGuestError((error && error.message) || 'Сессия завершена. Нажмите «Присоединиться к игре».');
   }
+  function resetOptIn() {
+    revokeOnlineOptIn();
+    guestJoinPending = false; guestJoinStarted = false; guestErrorShown = false;
+    guestOutageToastShown = false; guestLoadedMatch = null; lastGuestGame = '';
+    hostLoadedMatch = null; lastHostGame = '';
+    if (isHost && hostSnapshot?.active) {
+      const result = nativeAction('stop');
+      if (result) hostSnapshot = result;
+    }
+    hostSnapshot = null;
+    window.CandyBloom.setNetworkActive(false);
+    renderOpponent(null, isHost ? 'host' : 'guest');
+    updateSettingsRow();
+  }
   async function toggleOnline() {
-    enabled = !enabled; writeStorage(enabledKey, enabled ? '1' : '0');
+    if (enabled) revokeOnlineOptIn();
+    else grantOnlineOptIn();
     if (!enabled && isHost && hostSnapshot && hostSnapshot.active) { const result = await nativeAction('stop'); if (result) hostSnapshot = result; }
     updateSettingsRow(); closeOnlineModal();
-    toast(enabled ? 'Сетевая игра включена. Нажмите «Показать QR код» для запуска сеанса.' : 'Сетевая игра выключена. Сервер остановлен.');
+    toast(enabled ? 'Сетевая игра включена вручную. Нажмите «Показать QR код» для запуска сеанса.' : 'Офлайн-режим включён. Онлайн можно включить вручную.');
   }
   async function handleOnlineAction(action, element) {
     if (action === 'close') { closeOnlineModal(); return; }
-    if (action === 'join') { if (guestToken || guestInvite) reconnectGuest(true); else openJoinModal(); return; }
+    if (action === 'join') { window.CandyBloom?.closeModal?.(); if (guestToken || guestInvite) reconnectGuest(true); else openJoinModal(); return; }
     if (action === 'join-confirm') {
       const base = normalizeServerUrl($('#onlineServerInput')?.value);
       if (!base) { joinModalError('Введите корректный HTTP или HTTPS адрес'); return; }
       const previousBase = readSavedServer()?.baseUrl || apiBase;
       if (base !== previousBase) { guestToken = ''; guestInvite = ''; }
       apiBase = base;
+      grantOnlineOptIn();
       const invite = ($('#onlineInviteInput')?.value || '').trim();
       if (invite) guestInvite = invite;
       saveGuestServer();
@@ -764,7 +808,7 @@
         pwaInstalled = false; writeStorage('candy-bloom-pwa-installed', null);
       }
       installAvailable = true; updateSettingsRow();
-      if (!isHost && guestToken && modal.hidden && window.CandyPWA?.hasPrompt()) openPwaModal();
+      if (enabled && !isHost && guestToken && modal.hidden && window.CandyPWA?.hasPrompt()) openPwaModal();
     });
     window.addEventListener('candy-pwa-installed', () => {
       installAvailable = false; markPwaInstalled();
@@ -774,15 +818,28 @@
     window.addEventListener('candy-pwa-registration-error', () => { if (modalKind === 'pwa') openPwaModal(); });
     const observer = new MutationObserver(ensureSettingsRow); observer.observe($('#modalContent'), {childList:true, subtree:true});
     if (isHost) {
-      const snapshot = nativeSnapshot(); if (snapshot && snapshot.ok !== false) renderHost(snapshot);
-    } else if (guestToken || guestInvite) {
-      if (guestToken) reconnectGuest();
-      else { guestJoinPending = false; showGuestPending('Отправка запроса на подключение…'); joinGuest(); }
-    } else if (savedServer?.baseUrl) {
-      apiBase = savedServer.baseUrl;
-      probeSavedServer();
+      const snapshot = nativeSnapshot();
+      if (snapshot && snapshot.ok !== false) {
+        hostSnapshot = snapshot;
+        if (enabled) renderHost(snapshot);
+        else { window.CandyBloom.setNetworkActive(false); renderOpponent(null, 'host'); updateSettingsRow(); }
+      }
+    } else {
+      // Saved credentials alone are not consent. Only a previously explicit
+      // opt-in may reconnect; otherwise the game remains offline.
+      guestOfflineMode = !enabled;
+      if (enabled && (guestToken || guestInvite)) {
+        if (guestToken) reconnectGuest();
+        else { guestJoinPending = false; showGuestPending('Отправка запроса на подключение…'); joinGuest(); }
+      } else if (enabled && savedServer?.baseUrl) {
+        apiBase = savedServer.baseUrl; probeSavedServer();
+      } else {
+        guestConnectionState = 'offline';
+        window.CandyBloom.setNetworkActive(false); updateSettingsRow();
+      }
     }
     window.addEventListener('online', () => {
+      if (!enabled) return;
       if (guestToken || guestInvite) reconnectGuest();
       else if (readSavedServer()?.baseUrl) probeSavedServer();
     });
@@ -791,7 +848,7 @@
       guestOfflineAvailable = true; setGuestConnectionState('offline'); updateSettingsRow();
     });
     document.addEventListener('visibilitychange', () => {
-      if (document.hidden) return;
+      if (document.hidden || !enabled) return;
       if (guestToken || guestInvite) { if (guestConnectionState !== 'online') reconnectGuest(); }
       else if (readSavedServer()?.baseUrl) probeSavedServer();
     });
@@ -805,10 +862,11 @@
       if (event.key === 'Escape' && !modal.hidden) { event.preventDefault(); event.stopPropagation(); closeOnlineModal(); }
     }, true);
     setInterval(() => {
+      if (!enabled) return;
       if (isHost) { const snapshot = nativeSnapshot(); if (snapshot && snapshot.ok !== false) renderHost(snapshot); sendHostState(); }
-      else { if (!guestEvents) pollGuest(); sendGuestState(); }
+      else if (!guestOfflineMode) { if (!guestEvents) pollGuest(); sendGuestState(); }
     }, 500);
   }
-  window.OnlineBloom = {getSnapshot:() => hostSnapshot, getGuest:() => ({deviceId:guestDeviceId, invite:guestInvite, token:guestToken, baseUrl:apiBase, state:guestConnectionState, offlineMode:guestOfflineMode, offlineAvailable:guestOfflineAvailable}), startHost, sendHostState, sendGuestState, reconnectGuest, openJoinModal, probeSavedServer};
+  window.OnlineBloom = {getSnapshot:() => hostSnapshot, getGuest:() => ({deviceId:guestDeviceId, invite:guestInvite, token:guestToken, baseUrl:apiBase, state:guestConnectionState, offlineMode:guestOfflineMode, offlineAvailable:guestOfflineAvailable, optIn:enabled}), startHost, sendHostState, sendGuestState, reconnectGuest, openJoinModal, probeSavedServer, resetOptIn};
   init();
 })();

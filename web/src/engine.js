@@ -139,11 +139,12 @@
   function matchesAt(board,r,c) { return findMatches(board).filter(g=>g.cells.some(p=>p.r===r&&p.c===c)); }
   function isFrozen(game,r,c) { return !!(game&&game.frozen&&Number(game.frozen[key(r,c)])>0); }
   function isCrate(game,r,c) { return !!(game&&game.crates&&Number(game.crates[key(r,c)])>0); }
+  function isDynamite(game,r,c) { return !!(game&&game.dynamite&&Number(game.dynamite[key(r,c)])>0); }
   function validSwap(board,a,b,game=null) {
     if (!inBounds(a.r,a.c)||!inBounds(b.r,b.c)||!adjacent(a,b)||!board[a.r][a.c]||!board[b.r][b.c]) return false;
     // Ice and crates are cell rules, not cosmetic overlays: a frozen candy
     // cannot be swapped and a crate has no candy to swap.
-    if (isFrozen(game,a.r,a.c)||isFrozen(game,b.r,b.c)||isCrate(game,a.r,a.c)||isCrate(game,b.r,b.c)) return false;
+    if (isFrozen(game,a.r,a.c)||isFrozen(game,b.r,b.c)||isCrate(game,a.r,a.c)||isCrate(game,b.r,b.c)||isDynamite(game,a.r,a.c)||isDynamite(game,b.r,b.c)) return false;
     if(board[a.r][a.c].type==='rainbow'||board[b.r][b.c].type==='rainbow') return true;
     if(board[a.r][a.c].special&&board[b.r][b.c].special) return true;
     const copy=clone(board); [copy[a.r][a.c],copy[b.r][b.c]]=[copy[b.r][b.c],copy[a.r][a.c]];
@@ -182,13 +183,13 @@
     // empty blockers; only the movable candies are rearranged.
     const copy=clone(board), movable=[];
     for(let r=0;r<SIZE;r++) for(let c=0;c<SIZE;c++) {
-      if(copy[r][c]&&!isFrozen(game,r,c)) movable.push({...copy[r][c]});
-      if(copy[r][c]&&!isFrozen(game,r,c)) copy[r][c]=null;
+      if(copy[r][c]&&!isFrozen(game,r,c)&&!isDynamite(game,r,c)) movable.push({...copy[r][c]});
+      if(copy[r][c]&&!isFrozen(game,r,c)&&!isDynamite(game,r,c)) copy[r][c]=null;
     }
     for(let attempt=0;attempt<160;attempt++) {
       for(let i=movable.length-1;i>0;i--) {const j=Math.floor(rng()*(i+1));[movable[i],movable[j]]=[movable[j],movable[i]];}
       let i=0;
-      for(let r=0;r<SIZE;r++) for(let c=0;c<SIZE;c++) if(!isCrate(game,r,c)&&!isFrozen(game,r,c)&&board[r][c]) copy[r][c]={...movable[i++]};
+      for(let r=0;r<SIZE;r++) for(let c=0;c<SIZE;c++) if(!isCrate(game,r,c)&&!isFrozen(game,r,c)&&!isDynamite(game,r,c)&&board[r][c]) copy[r][c]={...movable[i++]};
       if(!findMatches(copy).length&&findMoves(copy,game).length) return copy;
     }
     // A fresh deterministic board is a safe fallback for heavily crated
@@ -196,25 +197,26 @@
     const fresh=generateBoard(Math.floor(rng()*100000)+1);
     for(let r=0;r<SIZE;r++) for(let c=0;c<SIZE;c++) {
       if(isCrate(game,r,c)) fresh[r][c]=null;
-      else if(isFrozen(game,r,c)) fresh[r][c]=copy[r][c]||candy(TYPES[0]);
+      else if(isFrozen(game,r,c)||isDynamite(game,r,c)) fresh[r][c]=copy[r][c]||candy(TYPES[0]);
     }
     return fresh;
   }
   function swap(board,a,b) { const copy=clone(board); [copy[a.r][a.c],copy[b.r][b.c]]=[copy[b.r][b.c],copy[a.r][a.c]]; return copy; }
-  function analyze(board,preferred=null,forced=null) {
+  function analyze(board,preferred=null,forced=null,game=null) {
     const groups=forced?[]:findMatches(board), cleared=new Set(), specials=[], activated=new Set();
     if(forced) for(const p of forced) cleared.add(key(p.r,p.c));
     const groupMap=new Map();
     groups.forEach((g,i)=>g.cells.forEach(p=>{const k=key(p.r,p.c);if(!groupMap.has(k))groupMap.set(k,[]);groupMap.get(k).push(i);}));
     const intersections=[...groupMap.entries()].filter(([,ids])=>ids.length>1).map(([k])=>({r:Math.floor(k/SIZE),c:k%SIZE}));
     const intersectionKeys=new Set(intersections.map(p=>key(p.r,p.c)));
-    for(const p of intersections) specials.push({r:p.r,c:p.c,special:'wrapped',type:board[p.r][p.c].type});
+    const canHoldSpecial=p=>!isFrozen(game,p.r,p.c)&&!isCrate(game,p.r,p.c)&&!isDynamite(game,p.r,p.c);
+    for(const p of intersections) if(canHoldSpecial(p)) specials.push({r:p.r,c:p.c,special:'wrapped',type:board[p.r][p.c].type});
     const used=new Set();
     for(const g of groups) {
       for(const p of g.cells) cleared.add(key(p.r,p.c));
       if(g.cells.length>=4&&!g.cells.some(p=>intersectionKeys.has(key(p.r,p.c)))) {
         const at=g.cells.find(p=>preferred&&p.r===preferred.r&&p.c===preferred.c)||g.cells[Math.floor(g.cells.length/2)];
-        if(!used.has(key(at.r,at.c))) {specials.push({...at,type:board[at.r][at.c].type,special:g.cells.length>=5?'rainbow':g.direction==='h'?'row':'column'});used.add(key(at.r,at.c));}
+        if(canHoldSpecial(at)&&!used.has(key(at.r,at.c))) {specials.push({...at,type:board[at.r][at.c].type,special:g.cells.length>=5?'rainbow':g.direction==='h'?'row':'column'});used.add(key(at.r,at.c));}
       }
     }
     for(const s of specials) cleared.delete(key(s.r,s.c));
@@ -243,14 +245,21 @@
     return {groups,cleared:[...cleared].map(k=>({r:Math.floor(k/SIZE),c:k%SIZE})),specials};
   }
   function clear(board,positions,rng=Math.random,game=null) {
-    const copy=clone(board), removed=[], brokenFrozen=[], brokenCrates=[], frozenHits=[];
+    const copy=clone(board), removed=[], brokenFrozen=[], brokenCrates=[], frozenHits=[], defusedDynamite=[];
     const uniquePositions=[...new Map(positions.map(p=>[key(p.r,p.c),p])).values()];
     // A crate is damaged by a match or blast next to it, once per resolution.
     if (game&&game.crates) {
       const damaged=new Set();
-      for(const p of uniquePositions) for(const [dr,dc] of [[0,0],[1,0],[-1,0],[0,1],[0,-1]]) {
-        const r=p.r+dr,c=p.c+dc,k=key(r,c);
-        if(inBounds(r,c)&&Number(game.crates[k])>0) damaged.add(k);
+      for(const p of uniquePositions) {
+        const directKey=key(p.r,p.c);
+        // A hammer/blast can target a crate directly. For an ordinary match,
+        // only a real candy in the matched cell damages neighbouring crates.
+        if(Number(game.crates[directKey])>0) damaged.add(directKey);
+        if(!board[p.r]?.[p.c]) continue;
+        for(const [dr,dc] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+          const r=p.r+dr,c=p.c+dc,k=key(r,c);
+          if(inBounds(r,c)&&Number(game.crates[k])>0) damaged.add(k);
+        }
       }
       for(const k of damaged) {
         const r=Math.floor(k/SIZE),c=k%SIZE;
@@ -270,6 +279,12 @@
         brokenFrozen.push({r:p.r,c:p.c});frozenHits.push({r:p.r,c:p.c});
         continue;
       }
+      // A match/blast on a fuse defuses it instead of letting it explode.
+      // The candy underneath is collected normally and the fuse cannot move.
+      if(game&&Number(game.dynamite?.[k])>0) {
+        delete game.dynamite[k];
+        defusedDynamite.push({r:p.r,c:p.c});
+      }
       removed.push({...board[p.r][p.c],r:p.r,c:p.c});
       copy[p.r][p.c]=null;
     }
@@ -279,7 +294,8 @@
     const gravityBarriers=!!game&&(
       frozenHits.length>0||
       Object.values(game.crates||{}).some(value=>Number(value)>0)||
-      Object.values(game.frozen||{}).some(value=>Number(value)>0)
+      Object.values(game.frozen||{}).some(value=>Number(value)>0)||
+      Object.values(game.dynamite||{}).some(value=>Number(value)>0)
     );
     if (!gravityBarriers) {
       for(let c=0;c<SIZE;c++) {
@@ -287,7 +303,7 @@
         for(let r=SIZE-1;r>=0;r--) if(copy[r][c]) {if(r!==write) {copy[write][c]=copy[r][c];copy[r][c]=null;drops.push({r:write,c,distance:write-r});}write--;}
         for(let r=write;r>=0;r--) {copy[r][c]=randomCandy(rng);drops.push({r,c,distance:write+1});}
       }
-      return {board:copy,removed,drops,brokenFrozen,brokenCrates,frozenHits};
+      return {board:copy,removed,drops,brokenFrozen,brokenCrates,frozenHits,defusedDynamite};
     }
     // Gravity is segmented by crates and by candies that are still frozen.
     // Each playable segment is refilled at its top, keeping heavily crated
@@ -296,7 +312,7 @@
     for(let c=0;c<SIZE;c++) {
       let start=0;
       for(let r=0;r<=SIZE;r++) {
-        const barrier=r===SIZE||isCrate(game,r,c)||isFrozen(game,r,c)||frozenCells.has(key(r,c));
+        const barrier=r===SIZE||isCrate(game,r,c)||isFrozen(game,r,c)||isDynamite(game,r,c)||frozenCells.has(key(r,c));
         if(!barrier) continue;
         const end=r-1;
         if(end>=start) {
@@ -318,7 +334,7 @@
         start=r+1;
       }
     }
-    return {board:copy,removed,drops,brokenFrozen,brokenCrates,frozenHits};
+    return {board:copy,removed,drops,brokenFrozen,brokenCrates,frozenHits,defusedDynamite};
   }
   function activate(board,p,other=null) {
     const piece=board[p.r][p.c]; if(!piece) return [];
@@ -410,7 +426,7 @@
       game.frozen[key(p.r,p.c)]=1+(level.id%4===0?1:0);
     }
     for(let i=0;i<Number(mechanics.dynamite||0);i++) {
-      const p=take();if(isCrate(game,p.r,p.c))continue;
+      const p=take();if(isCrate(game,p.r,p.c)||isFrozen(game,p.r,p.c))continue;
       game.dynamite[key(p.r,p.c)]=3+(level.id%3);
     }
   }
@@ -443,11 +459,11 @@
       const r=Math.floor(Number(k)/SIZE),c=Number(k)%SIZE;
       delete game.dynamite[k];exploded.push({r,c});
       for(let y=r-1;y<=r+1;y++)for(let x=c-1;x<=c+1;x++) {
-        if(!inBounds(y,x)||!game.board[y][x])continue;
+        if(!inBounds(y,x))continue;
         const pk=key(y,x);if(!seen.has(pk)){seen.add(pk);positions.push({r:y,c:x});}
       }
     }
     return {exploded,positions,changed};
   }
-  return {SIZE,TYPES,NAMES,WORLDS,LEVELS,MAX_LEVEL,BACKEND_CHECKPOINT,HANDCRAFTED_LEVELS,levelFor,levelsThrough,levelSignature,expandedWorld,candy,clone,key,adjacent,inBounds,isFrozen,isCrate,random,randomCandy,findMatches,matchesAt,validSwap,findMoves,generateBoard,shuffle,swap,analyze,clear,activate,detonateAll,jellyFor,won,stars,newGame,tickDynamite};
+  return {SIZE,TYPES,NAMES,WORLDS,LEVELS,MAX_LEVEL,BACKEND_CHECKPOINT,HANDCRAFTED_LEVELS,levelFor,levelsThrough,levelSignature,expandedWorld,candy,clone,key,adjacent,inBounds,isFrozen,isCrate,isDynamite,random,randomCandy,findMatches,matchesAt,validSwap,findMoves,generateBoard,shuffle,swap,analyze,clear,activate,detonateAll,jellyFor,won,stars,newGame,tickDynamite};
 });

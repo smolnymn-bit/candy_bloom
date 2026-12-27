@@ -56,6 +56,7 @@
     {id:'superMoves',label:'Пять дополнительных ходов',amount:1,icon:'refresh'},
     {id:'coins',label:'Большой приз: монеты',amount:250,icon:'coin'}
   ];
+  const MAX_LIVES = 100;
   const CHALLENGE_STATS = [...new Set(CHALLENGES.map(q => q.stat))];
   const DAILY_STATS = [...new Set(DAILY.map(q => q.stat))];
   const WEEKLY_STATS = [...new Set(WEEKLY.map(q => q.stat))];
@@ -104,7 +105,7 @@
     for(const stat of CHALLENGE_STATS) progress[stat]=0;
     return progress;
   }
-  function freshWheel() { return {dailyDate:null,levelSpins:0,questSpins:0,questSpinsUsed:0,spins:0,lastReward:null}; }
+  function freshWheel() { return {dailyDate:null,levelSpins:0,questSpins:0,questSpinsUsed:0,spins:0,lastReward:null,lastRewardIndex:null}; }
   const claimedList = value => Array.isArray(value) ? value.filter(id => typeof id === 'string') : [];
   const nonNegative = value => Number.isFinite(Number(value)) && Number(value)>=0 ? Number(value) : 0;
 
@@ -142,6 +143,7 @@
     result.dailyDate=typeof source.dailyDate==='string'?source.dailyDate:null;
     for(const key of ['levelSpins','questSpins','questSpinsUsed','spins']) result[key]=nonNegative(source[key]);
     result.lastReward=typeof source.lastReward==='string'?source.lastReward:null;
+    result.lastRewardIndex=source.lastRewardIndex!=null&&Number.isInteger(Number(source.lastRewardIndex))&&Number(source.lastRewardIndex)>=0&&Number(source.lastRewardIndex)<WHEEL_REWARDS.length?Number(source.lastRewardIndex):null;
     return result;
   }
 
@@ -243,7 +245,11 @@
     else if(source==='level')wheel.levelSpins=Math.max(0,wheel.levelSpins-delta);
     state.wheel=wheel;return delta;
   }
-  function spinWheel(state,source,date,rng=Math.random) {
+  function pickWheelIndex(rng=Math.random) {
+    const value=number(rng());
+    return Math.min(WHEEL_REWARDS.length-1,Math.max(0,Math.floor(value*WHEEL_REWARDS.length)));
+  }
+  function spinWheel(state,source,date,rng=Math.random,rewardIndex=null) {
     if(!state)return null;
     const status=wheelStatus(state,date);
     if(source==='daily'&&!status.daily)return null;
@@ -251,21 +257,22 @@
     if(source==='quest'&&status.quest<=0)return null;
     if(!['daily','level','quest'].includes(source))return null;
     const wheel=normalizeWheel(state.wheel);state.wheel=wheel;
-    const value=number(rng()),index=Math.min(WHEEL_REWARDS.length-1,Math.max(0,Math.floor(value*WHEEL_REWARDS.length)));
-    const reward={...WHEEL_REWARDS[index]},beforeCoins=number(state.coins),beforeLives=number(state.lives);
+    const requestedIndex=Number(rewardIndex);
+    const index=rewardIndex==null||!Number.isFinite(requestedIndex)?pickWheelIndex(rng):Math.max(0,Math.min(WHEEL_REWARDS.length-1,Math.floor(requestedIndex)));
+    const reward={...WHEEL_REWARDS[index]},beforeCoins=number(state.coins),beforeLives=Math.min(MAX_LIVES,Math.floor(number(state.lives)));
     state.coins=beforeCoins;state.lives=beforeLives;state.inventory=state.inventory&&typeof state.inventory==='object'?state.inventory:{};
     let actual=reward.amount;
     if(reward.id==='coins')state.coins+=reward.amount;
     else if(reward.id==='lives') {
-      state.lives=Math.min(5,beforeLives+reward.amount);actual=state.lives-beforeLives;
+      state.lives=Math.min(MAX_LIVES,beforeLives+reward.amount);actual=state.lives-beforeLives;
       if(actual<=0){state.coins+=50;reward.bonusCoins=50;}
     } else state.inventory[reward.id]=(Number(state.inventory[reward.id])||0)+reward.amount;
     if(source==='daily')wheel.dailyDate=dateKey(date);
     else if(source==='level')wheel.levelSpins++;
     else wheel.questSpinsUsed++;
-    wheel.spins++;wheel.lastReward=reward.id;
-    return {source,reward:{...reward,amount:actual},coins:state.coins-beforeCoins,lives:state.lives-beforeLives,wheel:normalizeWheel(wheel)};
+    wheel.spins++;wheel.lastReward=reward.id;wheel.lastRewardIndex=index;
+    return {source,index,reward:{...reward,amount:actual},coins:state.coins-beforeCoins,lives:state.lives-beforeLives,wheel:normalizeWheel(wheel)};
   }
 
-  return {DAILY,WEEKLY,PATH,CHALLENGES,WHEEL_REWARDS,dateKey,weekKey,freshDaily,freshWeekly,freshPath,freshChallenges,freshWheel,normalizeDaily,normalizeWeekly,normalizePath,normalizeChallenges,normalizeWheel,findQuest,categoryFor,value,questLocked,isClaimed,weeklyLocked,canClaim,claim,track,trackChallenge,completedLevelSpins,wheelStatus,grantWheelSpin,spinWheel};
+  return {DAILY,WEEKLY,PATH,CHALLENGES,WHEEL_REWARDS,MAX_LIVES,dateKey,weekKey,freshDaily,freshWeekly,freshPath,freshChallenges,freshWheel,normalizeDaily,normalizeWeekly,normalizePath,normalizeChallenges,normalizeWheel,findQuest,categoryFor,value,questLocked,isClaimed,weeklyLocked,canClaim,claim,track,trackChallenge,completedLevelSpins,wheelStatus,grantWheelSpin,pickWheelIndex,spinWheel};
 });

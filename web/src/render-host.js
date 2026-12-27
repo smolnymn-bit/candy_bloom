@@ -124,10 +124,17 @@
     return result;
   }
 
-  // Validate a restored host session once. The normal UI remains in control:
-  // if no session exists, the user can still press "Запустить сеанс".
-  if (credentials && snapshot?.active) enqueue('resume');
-  window.addEventListener('online', () => { if (credentials && snapshot?.active) enqueue('snapshot'); });
+  // A saved Render session is not consent by itself. Only the explicit switch
+  // persisted by OnlineBloom can authorize an automatic resume after reload.
+  // With no opt-in (including after storage reset), do not resume or poll.
+  function hasOnlineOptIn() {
+    try { return localStorage.getItem('candy-bloom-online-enabled') === '1'; }
+    catch { return false; }
+  }
+  if (hasOnlineOptIn() && credentials && snapshot?.active) enqueue('resume');
+  window.addEventListener('online', () => {
+    if (hasOnlineOptIn() && credentials && snapshot?.active) enqueue('snapshot');
+  });
   window.addEventListener('beforeunload', persist);
 
   window.CandyRenderHost = {
