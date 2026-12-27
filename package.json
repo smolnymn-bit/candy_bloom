@@ -1,0 +1,16 @@
+{
+  "name": "candy-bloom-render",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Candy Bloom: 60 уровней, PWA и онлайн-соревнования на Render",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "test": "node --test tests/api.test.cjs",
+    "test:browser": "node tests/browser.cjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

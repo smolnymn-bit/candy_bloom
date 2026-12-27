@@ -1,0 +1,442 @@
+/* Candy Bloom — UI, progression, audio and Android bridge. */
+(function(){
+'use strict';
+const E=window.CandyEngine,A=window.CandyArt,KEY='candy-bloom-v1',Q=window.CandyQuests;
+const MAX_LEVEL=E.LEVELS.length;
+const $=(s,r=document)=>r.querySelector(s),$$=(s,r=document)=>[...r.querySelectorAll(s)];
+const today=()=>Q.dateKey(new Date());
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const copy=o=>JSON.parse(JSON.stringify(o));
+function freshNetworkData(){return{name:'',avatar:'pink',levelScores:{},levelTimes:{},levelsCompleted:0,totalScore:0,totalTimeMs:0,levelStartedAt:Date.now(),lastResult:null,finished:false,finishedAt:null,eventCounter:0};}
+function recalculateNetworkData(data){let totalScore=0,totalTimeMs=0,completed=0;for(let level=1;level<=MAX_LEVEL;level++){if(completed!==level-1||data.levelScores[level]==null)break;const score=Number(data.levelScores[level]);if(!Number.isFinite(score)||score<0)break;totalScore+=score;const time=Number(data.levelTimes[level]);if(Number.isFinite(time)&&time>=0)totalTimeMs+=time;completed=level;}data.totalScore=Math.round(totalScore);data.totalTimeMs=Math.round(totalTimeMs);data.levelsCompleted=completed;data.finished=completed>=MAX_LEVEL;if(!data.finished)data.finishedAt=null;return data;}
+function normalizeNetworkData(value){const source=value&&typeof value==='object'?value:{},data={...freshNetworkData(),...source,levelScores:{...(source.levelScores||{})},levelTimes:{...(source.levelTimes||{})}};data.name=String(data.name||'').trim().slice(0,24);data.avatar=String(data.avatar||'pink');data.eventCounter=Number.isFinite(Number(data.eventCounter))?Number(data.eventCounter):0;data.levelStartedAt=Number.isFinite(Number(data.levelStartedAt))?Number(data.levelStartedAt):Date.now();return recalculateNetworkData(data);}
+function networkData(){if(!state.game.network)state.game.network=freshNetworkData();else state.game.network=normalizeNetworkData(state.game.network);return state.game.network;}
+function setNetworkProfile(profile){if(!profile)return null;const name=String(profile.name||'').trim().slice(0,24),avatar=String(profile.avatar||'').trim();if(!name||!avatar)return null;const data=networkData();data.name=name;data.avatar=avatar;save();return data;}
+function recordNetworkWin(){const data=networkData(),level=state.game.level,now=Date.now(),started=Number(data.levelStartedAt)||now,elapsed=Math.max(0,Math.round(now-started)),score=Math.max(0,Math.round(state.game.score||0));data.levelScores[level]=Math.max(Number(data.levelScores[level])||0,score);const previousTime=Number(data.levelTimes[level]);data.levelTimes[level]=data.levelTimes[level]==null||!Number.isFinite(previousTime)?elapsed:Math.min(previousTime,elapsed);recalculateNetworkData(data);const result={eventId:`${now}-${++data.eventCounter}-${Math.random().toString(36).slice(2,8)}`,level,score,timeMs:elapsed,totalScore:data.totalScore,totalTimeMs:data.totalTimeMs,levelsCompleted:data.levelsCompleted,completedAt:now,name:data.name,avatar:data.avatar};data.lastResult=result;if(data.finished&&!data.finishedAt)data.finishedAt=now;save();return result;}
+function announceNetworkWin(result){try{window.dispatchEvent(new CustomEvent('candy-network-level-complete',{detail:copy(result)}));}catch{}}
+const freshDaily=()=>Q.freshDaily();
+const BOOSTER_INFO={
+  hammer:{name:'Молоток',description:'Убрать одну конфету',price:60},
+  shuffle:{name:'Перемешать',description:'Новое поле без потери хода',price:45},
+  rainbow:{name:'Радуга',description:'Убрать все конфеты одного цвета',price:120},
+  blast:{name:'Супер-взрыв',description:'Очистить область 3×3',price:150},
+  storm:{name:'Супер-радуга',description:'Убрать цвет и все специальные конфеты',price:220},
+  superMoves:{name:'Супер-ходы',description:'Добавить 5 ходов',price:100}
+};
+const BOOSTER_IDS=Object.keys(BOOSTER_INFO);
+const MUSIC_TRACKS={
+  bloom:{name:'Сахарная фея',description:'Исходная мягкая мелодия'},
+  moon:{name:'Лунная карамель',description:'Спокойная ночная мелодия'},
+  pop:{name:'Фруктовый поп',description:'Бодрый ритмичный вариант'}
+};
+const defaultState=()=>({version:1,coins:120,lives:5,lastLifeAt:Date.now(),inventory:{hammer:3,shuffle:2,rainbow:1,blast:1,storm:1,superMoves:1},unlocked:1,completed:{},stats:{matches:0,candies:0,combos:0,boosters:0,specials:0,wins:0,perfect:0,score:0},achievements:{},daily:freshDaily(),weekly:Q.freshWeekly(),path:Q.freshPath(),giftDate:null,settings:{sound:true,music:false,musicTrack:'bloom',musicVolume:.55,haptics:true,hapticDuration:45,hapticStrength:60,motion:!matchMedia('(prefers-reduced-motion: reduce)').matches,theme:'light'},game:E.newGame(E.LEVELS[0])});
+let state=load(),selected=null,activeBooster=null,busy=false,hinted=[],focus={r:0,c:0},modalType=null,lastFocus=null,toastTimer,hintTimer,musicTimer,audioContext=null,fullscreen=false,uiGeneration=0,networkActive=false,confettiTimer,hapticPreviewTimer;
+let pointerStart=null,suppressClick=false,dragState=null;
+function load(){
+  try{
+    const s=JSON.parse(localStorage.getItem(KEY));
+    if(s&&s.version===1&&s.game&&s.game.board?.length===8&&s.game.board.every(r=>r.length===8&&r.every(c=>c&&(E.TYPES.includes(c.type)||c.type==='rainbow')))&&E.LEVELS.some(l=>l.id===s.game.level)){
+      const d=defaultState(),now=new Date();
+      const daily=Q.normalizeDaily(s.daily,now),weekly=Q.normalizeWeekly(s.weekly,now),path=Q.normalizePath(s.path);
+      const completed={...(s.completed&&typeof s.completed==='object'?s.completed:{})};
+      let unlocked=Math.max(1,Math.min(MAX_LEVEL,Number(s.unlocked)||1));
+      // Saves from the 30-level version keep every star and unlock the next
+      // world instead of being discarded or permanently capped at level 30.
+      for(let id=1;id<=MAX_LEVEL;id++)if(completed[id]&&unlocked<=id)unlocked=Math.min(MAX_LEVEL,id+1);
+      const theme=['light','dark','system'].includes(s.settings?.theme)?s.settings.theme:'light';
+      const musicTrack=Object.prototype.hasOwnProperty.call(MUSIC_TRACKS,s.settings?.musicTrack)?s.settings.musicTrack:'bloom';
+      const settings={...d.settings,...s.settings,theme,musicTrack};
+      settings.hapticDuration=Math.max(30,Math.min(500,Number(settings.hapticDuration)||45));
+      settings.hapticStrength=Math.max(10,Math.min(100,Number(settings.hapticStrength)||60));
+      return {...d,...s,completed,unlocked,inventory:{...d.inventory,...s.inventory},stats:{...d.stats,...s.stats},settings,daily,weekly,path,game:{...d.game,...s.game,collected:{...d.game.collected,...s.game.collected}}};
+    }
+  }catch{}
+  return defaultState();
+}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(state));}catch{}}
+function resetDaily(){const now=new Date(),daily=Q.normalizeDaily(state.daily,now),weekly=Q.normalizeWeekly(state.weekly,now);const changed=daily.date!==state.daily?.date||weekly.week!==state.weekly?.week;state.daily=daily;state.weekly=weekly;state.path=Q.normalizePath(state.path);if(changed)save();}
+function lifeTick(){if(state.lives<5){const elapsed=Date.now()-state.lastLifeAt;const add=Math.floor(elapsed/600000);if(add>0){state.lives=Math.min(5,state.lives+add);state.lastLifeAt=Date.now();save();renderHeader();}}}
+function icon(name){return A.icon(name);}
+function candy(type,special=null){return A.candy(type,special);}
+function level(){return E.LEVELS[state.game.level-1];}
+function world(){return E.WORLDS[level().world-1];}
+function format(n){return Number(n||0).toLocaleString('ru-RU');}
+function toast(text,type='sparkles'){clearTimeout(toastTimer);const el=$('#toast');el.innerHTML=icon(type)+`<span>${text}</span>`;el.hidden=false;toastTimer=setTimeout(()=>el.hidden=true,3200);}
+function feedback(text){const el=$('#boardFeedback');el.textContent=text;el.classList.remove('show');void el.offsetWidth;el.classList.add('show');}
+function sound(kind){window.CandyAudio?.sfx(kind);}
+function haptic(duration=null,strength=null){
+  if(!state.settings.haptics)return false;
+  const requestedDuration=duration==null?Number(state.settings.hapticDuration)||45:Number(duration);
+  const requestedStrength=strength==null?Number(state.settings.hapticStrength)||60:Number(strength);
+  const durationMs=Math.max(1,Math.min(2000,Number.isFinite(requestedDuration)?requestedDuration:45));
+  const strengthPercent=Math.max(1,Math.min(100,Number.isFinite(requestedStrength)?requestedStrength:60));
+  try{
+    if(window.AndroidGame?.haptic){
+      let nativeResult;
+      try{nativeResult=window.AndroidGame.haptic(durationMs,strengthPercent);}
+      catch{nativeResult=window.AndroidGame.haptic(durationMs);}
+      if(nativeResult)return true;
+    }
+    // The Web Vibration API controls duration; Android additionally honours strength.
+    if(navigator.vibrate&&navigator.vibrate(durationMs))return true;
+  }catch{}
+  return false;
+}
+function music(){window.CandyAudio?.setTrack(state.settings.musicTrack);window.CandyAudio?.setMusic(state.settings.music);}
+function setMusicTrack(id){
+  if(!MUSIC_TRACKS[id])return;
+  state.settings.musicTrack=id;state.settings.music=true;save();
+  window.CandyAudio?.setTrack(id);window.CandyAudio?.setMusic(true);
+  if(modalType==='settings')showModal('settings');
+  toast(`Музыка: ${MUSIC_TRACKS[id].name}`,'music');
+}
+const systemDark=()=>{
+  try{if(window.AndroidGame?.isSystemDark){const native=window.AndroidGame.isSystemDark();if(typeof native==='boolean')return native;}}catch{}
+  return matchMedia('(prefers-color-scheme: dark)').matches;
+};
+function resolvedTheme(){return state.settings.theme==='system'?(systemDark()?'dark':'light'):state.settings.theme;}
+function applyTheme(){
+  const resolved=resolvedTheme();
+  document.documentElement.dataset.theme=resolved;
+  document.documentElement.dataset.themeChoice=state.settings.theme;
+  document.body.classList.toggle('dark-theme',resolved==='dark');
+  document.documentElement.style.colorScheme=resolved;
+  const meta=$('meta[name="theme-color"]');if(meta)meta.content=resolved==='dark'?'#211729':'#a66cf2';
+  if(window.AndroidGame?.setTheme)window.AndroidGame.setTheme(resolved==='dark');
+}
+function setTheme(mode){
+  if(!['light','dark','system'].includes(mode))return;
+  state.settings.theme=mode;save();applyTheme();
+  if(modalType==='settings')showModal('settings');
+  toast(mode==='system'?'Тема следует за системой':mode==='dark'?'Включена тёмная тема':'Включена светлая тема',mode==='dark'?'moon':'sun');
+}
+function confetti(mode='normal'){
+  if(!state.settings.motion)return;
+  const el=$('#confetti');if(!el)return;
+  clearTimeout(confettiTimer);el.innerHTML='';
+  const victory=mode==='victory',count=victory?180:45;
+  el.classList.toggle('victory-confetti',victory);
+  for(let i=0;i<count;i++){
+    const p=document.createElement('i');p.style.left=Math.random()*100+'%';p.style.background=['#ff8cba','#b68af5','#ffe07b','#8ee4c0','#8ed6ff'][i%5];p.style.animationDelay=Math.random()*(victory?1.4:.6)+'s';p.style.setProperty('--drift',(Math.random()-.5)*(victory?320:200)+'px');p.style.setProperty('--spin',Math.random()*720+'deg');el.append(p);
+  }
+  if(victory)for(let i=0;i<8;i++){
+    const burst=document.createElement('span');burst.className='firework';burst.style.left=(10+Math.random()*80)+'%';burst.style.top=(12+Math.random()*48)+'%';
+    for(let j=0;j<14;j++){
+      const p=document.createElement('i');p.className='firework-particle';p.style.background=['#fff','#ff8cba','#ffe07b','#8ed6ff','#b68af5'][j%5];p.style.setProperty('--angle',`${j*360/14}deg`);p.style.setProperty('--distance',`${45+Math.random()*75}px`);p.style.animationDelay=`${i*90}ms`;burst.append(p);
+    }
+    el.append(burst);
+  }
+  confettiTimer=setTimeout(()=>el.innerHTML='',victory?5600:3600);
+}
+function particles(positions,count=5){if(!state.settings.motion)return;const board=$('#board'),rect=board.getBoundingClientRect();for(const p of positions){const cell=$(`[data-r="${p.r}"][data-c="${p.c}"]`,board);if(!cell)continue;const cr=cell.getBoundingClientRect();for(let i=0;i<count;i++){const el=document.createElement('i');el.className='particle';el.style.left=(cr.left-rect.left+cr.width/2)+'px';el.style.top=(cr.top-rect.top+cr.height/2)+'px';el.style.background=['#fff','#ffb6d9','#ffe77d','#b6a0ff'][i%4];el.style.setProperty('--x',(Math.random()-.5)*95+'px');el.style.setProperty('--y',(Math.random()-.5)*95+'px');board.append(el);setTimeout(()=>el.remove(),700);}}}
+function blastEffects(activations){
+  if(!state.settings.motion||!activations?.length)return;
+  const board=$('#board'),rect=board.getBoundingClientRect();
+  activations.forEach((a,i)=>{
+    const cell=$(`[data-r="${a.r}"][data-c="${a.c}"]`,board);if(!cell)return;
+    const cr=cell.getBoundingClientRect(),delay=`${Math.min(i*90,540)}ms`;
+    const make=(cls,style)=>{const el=document.createElement('span');el.className=`blast-effect ${cls}`;Object.assign(el.style,style);el.style.setProperty('--delay',delay);board.append(el);setTimeout(()=>el.remove(),1200);};
+    if(a.special==='row'||a.special==='cross')make('beam-row',{left:'0px',top:(cr.top-rect.top+cr.height/2-3)+'px',width:rect.width+'px',height:'6px'});
+    if(a.special==='column'||a.special==='cross')make('beam-column',{left:(cr.left-rect.left+cr.width/2-3)+'px',top:'0px',width:'6px',height:rect.height+'px'});
+    if(a.special==='wrapped')make('blast-ring',{left:(cr.left-rect.left-cr.width)+'px',top:(cr.top-rect.top-cr.height)+'px',width:(cr.width*3)+'px',height:(cr.height*3)+'px'});
+    if(a.special==='rainbow')make('rainbow-flash',{left:'0px',top:'0px',width:rect.width+'px',height:rect.height+'px'});
+    if(!['row','column','wrapped','cross','rainbow'].includes(a.special))make('blast-ring',{left:(cr.left-rect.left-cr.width/2)+'px',top:(cr.top-rect.top-cr.height/2)+'px',width:(cr.width*2)+'px',height:(cr.height*2)+'px'});
+  });
+}
+function renderBoard(opts={}){const board=$('#board'),clearing=new Set((opts.clearing||[]).map(p=>E.key(p.r,p.c))),drops=new Map((opts.drops||[]).map(p=>[E.key(p.r,p.c),p.distance])),activating=new Map((opts.activations||[]).map(a=>[E.key(a.r,a.c),a]));board.classList.toggle('auto-complete',!!opts.auto);board.innerHTML='';for(let r=0;r<8;r++)for(let c=0;c<8;c++){const piece=state.game.board[r][c],k=E.key(r,c),el=document.createElement('button');el.type='button';el.className='cell';el.dataset.r=r;el.dataset.c=c;el.dataset.candy=piece?.type||'';el.dataset.special=piece?.special||'';el.setAttribute('role','gridcell');el.setAttribute('aria-label',`Строка ${r+1}, столбец ${c+1}: ${E.NAMES[piece?.type]||'пусто'} конфета${piece?.special?', бонус':''}`);el.setAttribute('aria-selected',selected?.r===r&&selected?.c===c?'true':'false');el.tabIndex=focus.r===r&&focus.c===c?0:-1;if(selected?.r===r&&selected?.c===c)el.classList.add('selected');if(hinted.some(p=>p.r===r&&p.c===c))el.classList.add('hinted');if(clearing.has(k))el.classList.add('clearing');if(activating.has(k)){const a=activating.get(k);el.classList.add('detonating',`auto-${a.special}`);el.style.setProperty('--auto-delay',`${Math.min([...activating.keys()].indexOf(k)*90,540)}ms`);}if(drops.has(k)){el.classList.add('falling');el.style.setProperty('--distance',drops.get(k));el.style.setProperty('--delay',`${Math.min(c*12,70)}ms`);}if(opts.swapping?.some(p=>p.r===r&&p.c===c)){
+    const other=opts.swapping.find(p=>p.r!==r||p.c!==c);el.classList.add('swapping');
+    if(other){
+      let x=(other.c-c)*100,y=(other.r-r)*100;const motion=opts.dragMotion;
+      if(motion){const first=opts.swapping[0],delta=(r===first.r&&c===first.c?-1:1)*(Number(motion.offset)||0),suffix=`${delta>=0?'+':'-'} ${Math.abs(delta)}px`;if(motion.axis==='x')x=`calc(${x}% ${suffix})`;else y=`calc(${y}% ${suffix})`;}
+      el.style.setProperty('--swap-x',typeof x==='number'?`${x}%`:x);el.style.setProperty('--swap-y',typeof y==='number'?`${y}%`:y);
+    }
+  }if(opts.invalid?.some(p=>p.r===r&&p.c===c))el.classList.add('invalid');if(state.game.jelly?.[k])el.classList.add('jelly');if(piece)el.innerHTML=candy(piece.type,piece.special);board.append(el);}board.setAttribute('aria-busy',busy?'true':'false');}
+function targetValue(){const l=level();return l.kind==='score'?state.game.score:l.kind==='jelly'?l.target-Object.keys(state.game.jelly||{}).length:(state.game.collected[l.targetType]||0);}
+function renderHUD(){const l=level(),w=world(),v=targetValue();$('#levelKicker').textContent=`УРОВЕНЬ ${l.id}`;$('#levelWorld').textContent=w.name.toUpperCase();$('#levelTitle').textContent=l.name;$('#movesCount').textContent=state.game.moves;$('#movesCount').style.color=state.game.moves<=5?'#ed5b96':'';$('#targetCount').innerHTML=`${format(v)} <small>/ ${format(l.target)}</small>`;$('#targetProgress').style.width=Math.min(100,v/l.target*100)+'%';$('#targetCandy').innerHTML=l.kind==='score'?icon('star'):l.kind==='jelly'?icon('sparkles'):candy(l.targetType);$('#targetCandy').setAttribute('title',l.kind==='score'?'Набери очки':l.kind==='jelly'?'Очисти желе':`Собери ${l.target} ${E.NAMES[l.targetType]} конфет`);$('#scoreCount').textContent=format(state.game.score);const stars=E.stars(l,state.game.score);$$('#starMeter span').forEach((el,i)=>el.classList.toggle('earned',i<stars));$('#boardHint').textContent=activeBooster==='hammer'?'Выбери конфету — молоток уберёт её':activeBooster==='rainbow'?'Выбери цвет — радуга уберёт все конфеты этого цвета':activeBooster==='blast'?'Выбери центр — супер-взрыв очистит область 3×3':activeBooster==='storm'?'Выбери цвет — супер-радуга уберёт цвет и специальные':state.game.status==='won'?'Уровень пройден! Выбери «Ещё раз» или продолжение.':state.game.status==='lost'?'Ходы закончились. Выбери «Ещё раз» или добавь ходы.':'Меняй соседние конфеты. Собери 3 в ряд!';}
+function renderHeader(){window.CandyAudio?.setSound(state.settings.sound);$('#livesCount').textContent=state.lives;$('#coinsCount').textContent=format(state.coins);$('#soundButton').innerHTML=icon(state.settings.sound?'sound':'mute');$('#soundButton').setAttribute('aria-label',state.settings.sound?'Выключить звуки':'Включить звуки');$('#fullscreenButton').innerHTML=icon(fullscreen?'window':'fullscreen');$('#fullscreenButton').setAttribute('aria-label',fullscreen?'Оконный режим':'Полный экран');$('#fullscreenButton').title=fullscreen?'Оконный режим':'Полный экран';}
+const QUESTS=Q.DAILY,WEEKLY_QUESTS=Q.WEEKLY,PATH_QUESTS=Q.PATH;
+const ACHIEVEMENTS=[{id:'first',title:'Первый шаг',description:'Пройди первый уровень',target:1,value:()=>state.stats.wins},{id:'combo',title:'Сладкий комбо',description:'Сделай 10 комбо',target:10,value:()=>state.stats.combos},{id:'collector',title:'Коллекционер',description:'Собери 100 конфет',target:100,value:()=>state.stats.candies},{id:'perfect',title:'Безупречно',description:'Получи 3 звезды на уровне',target:1,value:()=>state.stats.perfect},{id:'explorer',title:'Исследователь',description:'Пройди 10 уровней',target:10,value:()=>Object.keys(state.completed).length},{id:'booster',title:'Мастер бонусов',description:'Используй 5 бонусов',target:5,value:()=>state.stats.boosters}];
+function questIcon(q){return q.icon==='red'?candy('red'):icon(q.icon);}
+function questRow(q,full=false,category='daily'){
+  const value=Math.min(q.target,Q.value(state,category,q)),claimed=Q.isClaimed(state,category,q),ready=Q.canClaim(state,category,q),locked=category==='weekly'&&Q.weeklyLocked(state,q);
+  return `<div class="${full?'modal-card':'quest-row'}${locked?' quest-locked':''}" data-quest-category="${category}"><div class="quest-icon ${q.id==='combos'||q.id==='week-combos'||q.id==='path-combos'?'combo':q.id==='wins'||q.id==='week-wins'||q.id==='path-wins'?'level':''}">${questIcon(q)}</div><div class="quest-copy"><strong>${q.title}</strong>${full?`<small>${q.description}</small>`:''}<div class="quest-meta"><div class="quest-track"><i style="width:${value/q.target*100}%"></i></div><small>${value}/${q.target}</small>${!full?`<span class="quest-reward">${icon('coin')}${q.reward}</span>`:''}</div></div>${full?`<button class="claim-button" data-action="claim-quest" data-id="${q.id}" data-category="${category}" ${!ready?'disabled':''}>${claimed?'Получено ✓':locked?'Сначала предыдущий':ready?`+${q.reward}`:`${q.reward} монет`}</button>`:''}</div>`;
+}
+function questSection(title,subtitle,quests,category){return `<section class="quest-section ${category}-quests"><div class="quest-section-title"><h3>${title}</h3><small>${subtitle}</small></div><div class="modal-list">${quests.map(q=>questRow(q,true,category)).join('')}</div></section>`;}
+function renderSidebars(){const w=world(),done=Object.keys(state.completed).filter(k=>Math.floor((Number(k)-1)/10)+1===w.id).length;$('#worldName').textContent=w.name;$('#worldDescription').textContent=w.description;$('#worldNumber').textContent=w.id;$('#worldProgress').textContent=done;$('#worldProgressBar').style.width=done/10*100+'%';$('#worldList').innerHTML=E.WORLDS.map(x=>`<button class="world-item ${x.id===w.id?'active':x.id>Math.ceil(state.unlocked/10)?'locked':''}" data-action="map" data-world="${x.id}"><span class="world-item-icon">${icon(x.icon)}</span><span class="world-item-copy"><strong>${x.name}</strong><small>Уровни ${x.range}</small></span>${icon(x.id>Math.ceil(state.unlocked/10)?'lock':'chevron')}</button>`).join('');$('#questPreview').innerHTML=QUESTS.map(q=>questRow(q)).join('');$('#achievementCount').textContent=`${Object.keys(state.achievements).length}/6`;$('#achievementPreview').innerHTML=ACHIEVEMENTS.slice(0,3).map(a=>`<button class="achievement-item" data-action="achievements"><span class="badge ${state.achievements[a.id]?'':'locked'}">${A.badge(a.id)}</span><div class="badge-label">${a.title}</div></button>`).join('');const claimed=state.giftDate===today(),gift=$('#dailyGiftButton');gift.classList.toggle('claimed',claimed);gift.disabled=claimed;gift.innerHTML=icon(claimed?'check':'gift')+`<span>${claimed?'Подарок получен':'Забрать подарок'}</span>`;}
+function renderBoosters(){for(const id of BOOSTER_IDS){const count=$(`#${id}Count`);if(count)count.textContent=state.inventory[id]||0;const b=$(`[data-booster="${id}"]`);if(!b)continue;b.classList.toggle('active',activeBooster===id);b.setAttribute('aria-pressed',activeBooster===id?'true':'false');b.setAttribute('aria-label',`${BOOSTER_INFO[id].name}: ${BOOSTER_INFO[id].description}. В запасе: ${state.inventory[id]||0}`);}}
+function renderAll(){renderHeader();renderHUD();renderBoard();renderSidebars();renderBoosters();document.body.classList.toggle('reduce-motion',!state.settings.motion);}
+function checkAchievements(){let unlocked=[];for(const a of ACHIEVEMENTS)if(!state.achievements[a.id]&&a.value()>=a.target){state.achievements[a.id]=true;unlocked.push(a);state.coins+=20;}if(unlocked.length)toast(`Достижение: ${unlocked[0].title}! +20 монет`,'trophy');}
+function resetHint(){clearTimeout(hintTimer);hinted=[];hintTimer=setTimeout(()=>{if(!busy&&!modalType&&state.game.status==='playing'&&!selected&&!activeBooster&&!pointerStart&&!dragState){const move=bestMove();if(move){hinted=move;renderBoard();}}},11000);}
+function bestMove(){const moves=E.findMoves(state.game.board);if(!moves.length)return null;if(state.game.level===1&&state.game.turn===0&&E.validSwap(state.game.board,{r:2,c:2},{r:3,c:2}))return [{r:2,c:2},{r:3,c:2}];let best=moves[0],score=-1;for(const m of moves){const groups=E.findMatches(E.swap(state.game.board,m[0],m[1]));const s=groups.reduce((n,g)=>n+g.cells.length+(g.type===level().targetType?8:0)+(g.cells.length>=4?10:0),0);if(s>score){score=s;best=m;}}return best;}
+function hint(){if(ensureTerminalModal())return;if(busy||state.game.status!=='playing')return;const move=bestMove();if(!move){shuffleBoard(true);return;}hinted=move;selected=null;renderBoard();toast('Поменяй подсвеченные конфеты','bulb');clearTimeout(hintTimer);hintTimer=setTimeout(()=>{hinted=[];renderBoard();},4500);}
+function terminalModalType(){return state.game.status==='won'?'win':state.game.status==='lost'?'lose':null;}
+function ensureTerminalModal(){
+  const type=terminalModalType();
+  if(!type)return false;
+  if(modalType!==type||$('#modal').hidden)showModal(type);
+  return true;
+}
+function selectCell(r,c){if(ensureTerminalModal())return;if(busy||state.game.status!=='playing'||modalType)return;focus={r,c};resetHint();if(activeBooster){useTargetBooster(activeBooster,{r,c});return;}if(selected?.r===r&&selected?.c===c){selected=null;renderBoard();return;}if(selected&&E.adjacent(selected,{r,c})){const a=selected;selected=null;attemptSwap(a,{r,c});return;}selected={r,c};hinted=[];sound('select');haptic();renderBoard();}
+function clearDragVisuals(){
+  const board=$('#board');if(!board)return;
+  board.classList.remove('is-dragging');
+  $$('.drag-origin,.drag-target',board).forEach(el=>el.classList.remove('drag-origin','drag-target'));
+  $$('.drag-candy',board).forEach(el=>{el.classList.remove('drag-candy');el.style.transform='';});
+  dragState=null;
+}
+function beginDrag(pointer,event){
+  if(ensureTerminalModal())return false;
+  if(!pointerStart||pointerStart.id!==event.pointerId||busy||modalType||activeBooster||state.game.status!=='playing')return false;
+  const dx=event.clientX-pointerStart.x,dy=event.clientY-pointerStart.y;
+  const horizontal=Math.abs(dx)>=Math.abs(dy);
+  const a={r:pointerStart.r,c:pointerStart.c};
+  const b={r:a.r+(horizontal?0:Math.sign(dy)),c:a.c+(horizontal?Math.sign(dx):0)};
+  if(!E.inBounds(b.r,b.c)||!E.adjacent(a,b))return false;
+  dragState={a,b,axis:horizontal?'x':'y',pointerId:event.pointerId};
+  const board=$('#board');board.classList.add('is-dragging');
+  try{board.setPointerCapture(event.pointerId);}catch{}
+  for(const p of [a,b]){const cell=$(`[data-r="${p.r}"][data-c="${p.c}"]`,board);if(cell){cell.classList.add(p===a?'drag-origin':'drag-target');const art=$('.candy-art',cell);if(art)art.classList.add('drag-candy');}}
+  updateDrag(event);return true;
+}
+function updateDrag(event){
+  if(!dragState||!pointerStart||dragState.pointerId!==event.pointerId)return;
+  const dx=event.clientX-pointerStart.x,dy=event.clientY-pointerStart.y;
+  const value=dragState.axis==='x'?dx:dy;
+  const cell=$(`[data-r="${dragState.a.r}"][data-c="${dragState.a.c}"]`);
+  if(!cell)return;
+  const rect=cell.getBoundingClientRect(),size=dragState.axis==='x'?rect.width:rect.height;
+  const offset=Math.max(-size,Math.min(size,value));
+  const a=$('.candy-art',cell),b=$(`[data-r="${dragState.b.r}"][data-c="${dragState.b.c}"] .candy-art`);
+  const transform=amount=>`translate(${dragState.axis==='x'?amount:0}px,${dragState.axis==='y'?amount:0}px) scale(1.08)`;
+  if(a)a.style.transform=transform(offset);if(b)b.style.transform=transform(-offset);
+  dragState.offset=offset;
+}
+function finishDrag(event,cancelled=false){
+  if(ensureTerminalModal()){pointerStart=null;clearDragVisuals();return;}
+  if(!pointerStart||(event&&event.pointerId!==pointerStart.id))return;
+  const start=pointerStart,drag=dragState,dx=event?event.clientX-start.x:0,dy=event?event.clientY-start.y:0;
+  pointerStart=null;
+  if(activeBooster||modalType||busy||state.game.status!=='playing'){clearDragVisuals();return;}
+  if(drag){clearDragVisuals();suppressClick=true;setTimeout(()=>suppressClick=false,150);if(!cancelled&&Math.max(Math.abs(dx),Math.abs(dy))>12)attemptSwap(drag.a,drag.b,true,{axis:drag.axis,offset:drag.offset});return;}
+  clearDragVisuals();
+  if(!cancelled&&Math.max(Math.abs(dx),Math.abs(dy))>18){
+    const horizontal=Math.abs(dx)>=Math.abs(dy),a={r:start.r,c:start.c},b={r:a.r+(horizontal?0:Math.sign(dy)),c:a.c+(horizontal?Math.sign(dx):0)};
+    suppressClick=true;setTimeout(()=>suppressClick=false,150);if(E.inBounds(b.r,b.c))attemptSwap(a,b);
+  }
+}
+async function attemptSwap(a,b,fromDrag=false,dragMotion=null){if(ensureTerminalModal())return;if(busy||state.game.status!=='playing'||!E.adjacent(a,b))return;selected=null;hinted=[];if(!E.validSwap(state.game.board,a,b)){busy=true;renderBoard({invalid:[a,b]});sound('invalid');haptic();await wait(320);busy=false;renderBoard();return;}busy=true;const beforeA=state.game.board[a.r][a.c],beforeB=state.game.board[b.r][b.c];state.game.board=E.swap(state.game.board,a,b);state.game.moves--;state.game.turn++;renderBoard({swapping:[a,b],dragMotion});renderHUD();sound('select');haptic();await wait(180);let initial=null;
+if(beforeA.type==='rainbow'||beforeB.type==='rainbow'){
+  const rainbowAt=beforeA.type==='rainbow'?b:a,other=beforeA.type==='rainbow'?beforeB:beforeA;
+  initial=E.activate(state.game.board,rainbowAt,other);
+  if(other.special){
+    const add=(r,c)=>{if(E.inBounds(r,c))initial.push({r,c});};
+    if(other.special==='row')for(let c=0;c<8;c++)add(rainbowAt.r,c);
+    if(other.special==='column')for(let r=0;r<8;r++)add(r,rainbowAt.c);
+    if(other.special==='wrapped')for(let r=rainbowAt.r-1;r<=rainbowAt.r+1;r++)for(let c=rainbowAt.c-1;c<=rainbowAt.c+1;c++)add(r,c);
+    if(other.special==='cross'){for(let c=0;c<8;c++)add(rainbowAt.r,c);for(let r=0;r<8;r++)add(r,rainbowAt.c);}
+  }
+}else if(beforeA.special&&beforeB.special){initial=[...E.activate(state.game.board,a),...E.activate(state.game.board,b)];}
+await resolve(initial,b);}
+async function resolve(initial=null,preferred=null){
+  const generation=uiGeneration;
+  let positions=initial,cascade=0,combo=false;
+  while(true){
+    if(generation!==uiGeneration)return;
+    const forced=positions?.length?positions:null;
+    let analysis=forced?E.analyze(state.game.board,null,forced):E.analyze(state.game.board,preferred);
+    let unique=[...new Map(analysis.cleared.map(p=>[E.key(p.r,p.c),p])).values()],auto=null;
+    // Finish ordinary cascades first. Whenever gravity exposes a new special,
+    // detonate it too; repeat until neither matches nor specials remain.
+    if(!unique.length&&!forced&&state.game.status==='playing'&&E.won(level(),state.game)&&state.game.board.some(row=>row.some(p=>p&&(p.special||p.type==='rainbow')))){
+      const detonation=E.detonateAll(state.game.board);
+      if(detonation.cleared.length){
+        auto=detonation;
+        analysis={groups:[],cleared:detonation.cleared,specials:[],activations:detonation.activations,autoBonus:detonation.bonus,auto:true};
+        unique=[...new Map(analysis.cleared.map(p=>[E.key(p.r,p.c),p])).values()];
+      }
+    }
+    if(!unique.length)break;
+    const removed=unique.map(p=>({...state.game.board[p.r][p.c],...p}));
+    const points=removed.length*60*Math.min(cascade+1,5)+analysis.specials.length*120+(analysis.autoBonus||0);
+    state.game.score+=points;state.stats.score=Math.max(state.stats.score,state.game.score);state.stats.matches+=analysis.groups.length||1;state.stats.candies+=removed.length;Q.track(state,'candies',removed.length);Q.track(state,'score',points);
+    for(const p of removed){if(E.TYPES.includes(p.type))state.game.collected[p.type]=(state.game.collected[p.type]||0)+1;if(p.type==='red')Q.track(state,'red');const jellyKey=E.key(p.r,p.c);if(state.game.jelly?.[jellyKey]){delete state.game.jelly[jellyKey];Q.track(state,'jelly');}}
+    if(auto){combo=true;feedback(`Авто-финиш! +${format(analysis.autoBonus)}`);sound('auto');haptic();}
+    else if(cascade>0||analysis.specials.length){combo=true;feedback(cascade>0?`Комбо ×${cascade+1}!`:'Сладко!');sound('combo');}
+    else{sound('match');if(removed.length>=4)feedback('Вкусно!');}
+    renderHUD();renderBoard({clearing:unique,auto:!!auto,activations:auto?.activations||[]});particles(unique,auto?10:5);if(auto)blastEffects(auto.activations);
+    const revealTime=auto?620+Math.min(540,Math.max(0,auto.activations.length-1)*90):240;
+    await wait(state.settings.motion?revealTime:30);if(generation!==uiGeneration)return;
+    for(const s of analysis.specials){state.game.board[s.r][s.c]=E.candy(s.special==='rainbow'?'rainbow':s.type,s.special==='rainbow'?null:s.special);state.stats.specials=(state.stats.specials||0)+1;Q.track(state,'specials');}
+    const result=E.clear(state.game.board,unique);state.game.board=result.board;renderBoard({drops:result.drops,auto:!!auto});
+    await wait(state.settings.motion?(auto?380:320):30);if(generation!==uiGeneration)return;
+    positions=null;preferred=null;cascade++;
+  }
+  if(combo){state.game.combo++;state.stats.combos++;Q.track(state,'combos');}if(E.findMatches(state.game.board).length)state.game.board=E.shuffle(state.game.board);if(!E.findMoves(state.game.board).length){state.game.board=E.shuffle(state.game.board);toast('Поле перемешалось — есть новые ходы!','shuffle');}busy=false;selected=null;hinted=[];checkAchievements();renderAll();save();finishTurn();resetHint();
+}
+function finishTurn(){const terminal=terminalModalType();if(terminal){ensureTerminalModal();return;}if(state.game.status!=='playing')return;if(E.won(level(),state.game)){win();return;}if(state.game.moves<=0){state.game.status='lost';if(state.lives===5)state.lastLifeAt=Date.now();state.lives=Math.max(0,state.lives-1);save();renderAll();ensureTerminalModal();}}
+function advanceNetworkAfterWin(){if(!networkActive||state.game.status!=='won')return false;const completed=state.game.level;if(completed>=MAX_LEVEL){toast(`Финиш! Все ${MAX_LEVEL} уровней пройдены`,'trophy');return false;}return startNetworkLevel(completed+1,false);}
+function win(){if(state.game.status==='won'){if(!advanceNetworkAfterWin())ensureTerminalModal();return;}state.game.status='won';const networkResult=networkActive?recordNetworkWin():null;const stars=Math.max(1,E.stars(level(),state.game.score));state.completed[state.game.level]=Math.max(state.completed[state.game.level]||0,stars);state.unlocked=Math.min(MAX_LEVEL,Math.max(state.unlocked,state.game.level+1));state.stats.wins++;if(stars===3)state.stats.perfect++;Q.track(state,'wins');state.lastReward=50+stars*10;state.coins+=state.lastReward;checkAchievements();save();renderAll();sound('victory');haptic();confetti('victory');if(networkResult)announceNetworkWin(networkResult);if(!advanceNetworkAfterWin())ensureTerminalModal();}
+function mostCommonType(piece){
+  if(piece&&piece.type!=='rainbow')return piece.type;
+  const counts={};
+  for(const row of state.game.board)for(const candy of row)if(candy&&candy.type!=='rainbow')counts[candy.type]=(counts[candy.type]||0)+1;
+  return Object.keys(counts).sort((a,b)=>counts[b]-counts[a])[0]||E.TYPES[0];
+}
+async function useTargetBooster(id,p){
+  if(ensureTerminalModal())return;
+  if(busy||state.game.status!=='playing'||!state.inventory[id]||!['hammer','rainbow','blast','storm'].includes(id))return;
+  activeBooster=null;
+  let positions=[];
+  if(id==='hammer'){
+    const piece=state.game.board[p.r][p.c];
+    positions=piece?.type==='rainbow'?E.activate(state.game.board,p,{type:mostCommonType(piece)}):E.activate(state.game.board,p);
+  }else if(id==='rainbow'){
+    const type=mostCommonType(state.game.board[p.r][p.c]);
+    for(let r=0;r<8;r++)for(let c=0;c<8;c++){const piece=state.game.board[r][c];if(piece&&(piece.type===type||piece.type==='rainbow'))positions.push({r,c});}
+  }else if(id==='blast'){
+    for(let r=p.r-1;r<=p.r+1;r++)for(let c=p.c-1;c<=p.c+1;c++)if(E.inBounds(r,c)&&state.game.board[r][c])positions.push({r,c});
+  }else if(id==='storm'){
+    const type=mostCommonType(state.game.board[p.r][p.c]);
+    for(let r=0;r<8;r++)for(let c=0;c<8;c++){const piece=state.game.board[r][c];if(piece&&(piece.type===type||piece.type==='rainbow'||piece.special))positions.push({r,c});}
+  }
+  if(!positions.length){toast('Выбери конфету на поле','sparkles');renderAll();return;}
+  busy=true;state.inventory[id]--;state.stats.boosters++;Q.track(state,'boosters');
+  renderBoosters();haptic();sound('combo');
+  await resolve(positions);
+  const messages={hammer:'Молоток использован!',rainbow:'Радужный взрыв!',blast:'Супер-взрыв: область 3×3 очищена!',storm:'Супер-радуга: цвет и специальные конфеты очищены!'};
+  toast(messages[id],'sparkles');
+}
+async function shuffleBoard(free=false){
+  if(ensureTerminalModal())return;
+  if(busy||state.game.status!=='playing')return;
+  if(!free){if(state.inventory.shuffle<=0){showModal('shop');return;}state.inventory.shuffle--;state.stats.boosters++;Q.track(state,'boosters');}
+  busy=true;state.game.board=E.shuffle(state.game.board);hinted=[];selected=null;renderBoard({drops:state.game.board.flatMap((row,r)=>row.map((_,c)=>({r,c,distance:2})))});renderBoosters();sound('combo');await wait(320);busy=false;checkAchievements();save();renderAll();if(!free)toast('Новое поле — новые возможности!','shuffle');
+}
+function useSuperMoves(){
+  if(ensureTerminalModal())return;
+  if(busy||state.game.status!=='playing'||state.inventory.superMoves<=0)return;
+  state.inventory.superMoves--;state.game.moves+=5;state.stats.boosters++;Q.track(state,'boosters');
+  save();renderAll();haptic();sound('gift');toast('Супер-ходы: +5 ходов!','refresh');
+}
+function booster(id){
+  if(ensureTerminalModal())return;
+  if(!BOOSTER_INFO[id]||busy||state.game.status!=='playing')return;
+  if(state.inventory[id]<=0){showModal('shop');toast('Бонусы можно получить за игровые монеты','gift');return;}
+  if(id==='superMoves'){useSuperMoves();return;}
+  if(id==='shuffle'){shuffleBoard();return;}
+  activeBooster=activeBooster===id?null:id;selected=null;hinted=[];renderBoosters();renderHUD();renderBoard();
+  const hints={hammer:'Выбери конфету для молотка',rainbow:'Выбери цвет для радуги',blast:'Выбери центр взрыва 3×3',storm:'Выбери цвет для супер-радуги'};
+  if(activeBooster)toast(hints[id],id);
+}
+function startLevel(id){if(busy)return;const l=E.LEVELS[id-1];if(!l||id>state.unlocked){toast('Сначала пройди предыдущие уровни','lock');return;}if(networkActive){if(id===MAX_LEVEL&&state.game.level===MAX_LEVEL&&state.game.status==='won'){toast('Финиш! Соревнование завершено','trophy');return;}if(id===state.game.level)startNetworkLevel(id,false);else toast('В онлайн-соревновании уровни идут автоматически','flag');return;}uiGeneration++;state.game=E.newGame(l,2026+id);selected=null;activeBooster=null;hinted=[];focus={r:0,c:0};busy=false;closeModal();save();renderAll();resetHint();if(id>1)toast(`Уровень ${id}: ${l.name}`,'flag');}
+function setNetworkActive(value){networkActive=!!value;if(networkActive)networkData();}
+function startNetworkLevel(id,resetProgress=false){const l=E.LEVELS[Number(id)-1];if(!l||busy)return false;networkActive=true;const previous=state.game.network?normalizeNetworkData(state.game.network):null,identity=previous?{name:previous.name,avatar:previous.avatar}:{},data=resetProgress||!previous?freshNetworkData():previous;data.name=identity.name||data.name;data.avatar=identity.avatar||data.avatar;data.levelStartedAt=Date.now();uiGeneration++;state.game=E.newGame(l,2026+l.id);state.game.network=data;let networkId=0;for(const row of state.game.board)for(const piece of row)if(piece)piece.id=++networkId;selected=null;activeBooster=null;hinted=[];focus={r:0,c:0};busy=false;closeModal();save();renderAll();resetHint();return true;}
+function restart(){if(busy)return;if(state.lives===0)state.lives=5;startLevel(state.game.level);}
+function claimQuest(id){
+  const category=Q.categoryFor(id),q=category?Q.findQuest(category,id):null;
+  if(!category||!q||!Q.claim(state,category,q))return;
+  state.coins+=q.reward;
+  if(q.item)state.inventory[q.item.id]=(state.inventory[q.item.id]||0)+q.item.amount;
+  save();renderAll();if(modalType==='quests')showModal('quests');sound('gift');
+  toast(`Квест выполнен! +${q.reward} монет${q.item?' и бонус':''}`,'trophy');
+}
+function dailyGift(){if(state.giftDate===today())return;state.giftDate=today();state.coins+=50;state.inventory.hammer++;save();renderAll();sound('gift');confetti();toast('Подарок: 50 монет и молоток!','gift');}
+function buy(id){const info=BOOSTER_INFO[id];if(!info)return;if(state.coins<info.price){toast('Не хватает монет. Получи их за уровни и квесты!','coin');return;}state.coins-=info.price;state.inventory[id]=(state.inventory[id]||0)+1;save();renderAll();showModal('shop');sound('gift');toast(`${info.name} добавлен в коллекцию`,'gift');}
+function setSetting(id){
+  if(id==='fullscreen'){toggleFullscreen();return;}
+  state.settings[id]=!state.settings[id];document.body.classList.toggle('reduce-motion',!state.settings.motion);save();renderHeader();
+  if(id==='music')music();
+  if(modalType==='settings')showModal('settings');
+  if(id==='haptics'){
+    clearTimeout(hapticPreviewTimer);
+    // A sample makes the toggle and both sliders verifiable on a real device.
+    if(state.settings.haptics)haptic();
+  }
+}
+function updateHapticSetting(input,commit=false){
+  const isDuration=input.dataset.action==='haptic-duration';
+  const value=Math.max(isDuration?30:10,Math.min(isDuration?500:100,Number(input.value)|| (isDuration?45:60)));
+  if(isDuration)state.settings.hapticDuration=value;else state.settings.hapticStrength=value;
+  const output=$(`[data-haptic-value="${isDuration?'duration':'strength'}"]`);
+  if(output)output.textContent=`${value}${isDuration?' мс':'%'}`;
+  save();clearTimeout(hapticPreviewTimer);
+  if(!state.settings.haptics)return;
+  if(commit)haptic();else hapticPreviewTimer=setTimeout(()=>haptic(),140);
+}
+async function toggleFullscreen(){const next=!fullscreen;if(window.AndroidGame){try{window.AndroidGame.setFullscreen(next);fullscreen=next&&(!window.AndroidGame.isMultiWindow||!window.AndroidGame.isMultiWindow());if(window.AndroidGame.isMultiWindow?.())toast('Оконный режим Android: системные панели видимы','window');}catch{fullscreen=next;}document.body.classList.toggle('focus-mode',fullscreen);}else{try{if(next){if(document.documentElement.requestFullscreen)await document.documentElement.requestFullscreen();else throw Error('unsupported');fullscreen=true;}else{if(document.fullscreenElement)await document.exitFullscreen();fullscreen=false;}}catch{fullscreen=next;document.body.classList.toggle('focus-mode',fullscreen);toast(fullscreen?'Режим фокуса включён':'Оконный режим включён',fullscreen?'fullscreen':'window');}}document.body.classList.toggle('focus-mode',fullscreen);renderHeader();if(modalType==='settings')showModal('settings');}
+function modalHeader(title,subtitle='',emblem='sparkles',dismissible=true){return `${dismissible?`<button class="modal-close" data-action="close" aria-label="Закрыть">${icon('close')}</button>`:''}<div class="modal-header"><div class="modal-emblem">${icon(emblem)}</div><h2 id="modalTitle">${title}</h2>${subtitle?`<p>${subtitle}</p>`:''}</div>`;}
+function showModal(type){if(!modalType)lastFocus=document.activeElement;modalType=type;const modal=$('#modal'),content=$('#modalContent');content.classList.toggle('wide',['map','achievements','quests'].includes(type));let html='';if(type==='map'){html=modalHeader('Карта приключения',`${E.LEVELS.length} уровней • ${E.WORLDS.length} миров`,'map')+E.WORLDS.map(w=>`<section class="map-world" id="map-world-${w.id}"><div class="map-world-title">${icon(w.icon)}${w.name}<small>Уровни ${w.range}</small></div><div class="level-grid">${E.LEVELS.filter(l=>l.world===w.id).map(l=>`<button class="level-node ${l.id===state.game.level?'current':state.completed[l.id]?'complete':''}" data-action="level" data-level="${l.id}" ${l.id>state.unlocked?'disabled':''} aria-label="Уровень ${l.id}${l.id>state.unlocked?', закрыт':''}">${l.id>state.unlocked?icon('lock'):l.id}${state.completed[l.id]?`<span class="node-stars">${'★'.repeat(state.completed[l.id])}</span>`:''}</button>`).join('')}</div></section>`).join('');}
+else if(type==='quests'){
+  html=modalHeader('Квесты','Ежедневные цели, еженедельная цепочка и долгий путь','quests')
+    +questSection('Ежедневные квесты','Новые цели каждый день',QUESTS,'daily')
+    +questSection('Еженедельная цепочка','Завершай пункты по порядку — награды растут',WEEKLY_QUESTS,'weekly')
+    +questSection('Долгие квесты','Прогресс сохраняется между днями',PATH_QUESTS,'path')
+    +`<div class="modal-actions"><button class="secondary-button" data-action="close">Продолжить игру ${icon('arrow')}</button></div>`;
+}
+else if(type==='achievements'){html=modalHeader('Твоя коллекция','Каждая победа заслуживает награды','trophy')+`<div class="achievement-grid">${ACHIEVEMENTS.map(a=>{const v=Math.min(a.target,a.value()),earned=!!state.achievements[a.id];return `<div class="achievement-card"><span class="badge ${earned?'':'locked'}">${A.badge(a.id)}</span><h3>${a.title}</h3><p>${a.description}</p><div class="progress-track"><i style="width:${v/a.target*100}%"></i></div><span class="earned-label">${earned?'Получено! +20 монет':`${v} / ${a.target}`}</span></div>`;}).join('')}</div>`;}
+else if(type==='settings'){
+  const rows=[['sound','Звуки','Сладкие звуки комбо','sound'],['music','Музыка',MUSIC_TRACKS[state.settings.musicTrack]?.name||'Три варианта','music'],['haptics','Вибрация','Надёжный отклик при ходе','vibrate'],['motion','Анимации','Каскады, искры и конфетти','motion']];
+  const themes=[['light','Светлая','sun'],['dark','Тёмная','moon'],['system','Как в системе','monitor']];
+  html=modalHeader('Настройки','Настрой игру под себя','settings')+`<div class="theme-picker" aria-label="Тема оформления">${themes.map(([id,title,ic])=>`<button class="theme-choice ${state.settings.theme===id?'active':''}" data-action="theme" data-theme="${id}" aria-pressed="${state.settings.theme===id}">${icon(ic)}<span>${title}</span></button>`).join('')}</div><div class="settings-list">${rows.map(([id,title,desc,ic])=>`<div class="setting-row">${icon(ic)}<div class="setting-copy"><strong>${title}</strong><small>${desc}</small></div><button class="switch ${state.settings[id]?'on':''}" data-action="setting" data-setting="${id}" role="switch" aria-checked="${state.settings[id]}" aria-label="${title}"></button></div>`).join('')}<div class="haptic-settings" ${state.settings.haptics?'':'hidden'}><div class="setting-row haptic-control-row">${icon('vibrate')}<div class="setting-copy"><strong>Длительность вибрации</strong><small>30–500 мс</small></div><input type="range" min="30" max="500" step="5" value="${state.settings.hapticDuration}" data-action="haptic-duration" aria-label="Длительность вибрации"><output data-haptic-value="duration">${state.settings.hapticDuration} мс</output></div><div class="setting-row haptic-control-row">${icon('vibrate')}<div class="setting-copy"><strong>Сила вибрации</strong><small>Сила отклика на Android</small></div><input type="range" min="10" max="100" step="5" value="${state.settings.hapticStrength}" data-action="haptic-strength" aria-label="Сила вибрации"><output data-haptic-value="strength">${state.settings.hapticStrength}%</output></div><p class="haptic-note">Тестовый импульс проигрывается при включении и изменении настроек.</p></div><div class="setting-row music-track-row">${icon('music')}<div class="setting-copy"><strong>Выбор мелодии</strong><small>Три варианта, включая исходную</small></div><select class="music-track-select" data-music-track aria-label="Выбор музыки">${Object.entries(MUSIC_TRACKS).map(([id,track])=>`<option value="${id}" ${state.settings.musicTrack===id?'selected':''}>${track.name}</option>`).join('')}</select></div><div class="setting-row volume-row">${icon('music')}<div class="setting-copy"><strong>Громкость музыки</strong><small>Фоновая мелодия</small></div><input type="range" min="0" max="100" value="${Math.round(state.settings.musicVolume*100)}" data-action="music-volume" aria-label="Громкость музыки"></div><div class="setting-row">${icon(fullscreen?'fullscreen':'window')}<div class="setting-copy"><strong>${fullscreen?'Полный экран':'Оконный режим'}</strong><small>Адаптируется к размеру окна</small></div><button class="claim-button" data-action="fullscreen">${fullscreen?'В окно':'На весь экран'}</button></div></div><button class="danger-button" data-action="reset-confirm">Сбросить прогресс</button>`;
+}
+else if(type==='help'){html=modalHeader('Как играть','Просто, сладко и без спешки','help')+`<div class="help-candies">${['red','orange','yellow','green','blue','purple'].map(t=>candy(t)).join('')}</div><div class="help-steps"><div class="help-step"><span class="step-number">1</span><p><b>Меняй соседние конфеты</b> свайпом или двумя касаниями. Три одинаковые в ряд исчезают.</p></div><div class="help-step"><span class="step-number">2</span><p><b>Выполняй цель</b> за отведённые ходы. Собирай конфеты, очки или очищай желе.</p></div><div class="help-step"><span class="step-number">3</span><p><b>4 в ряд</b> — полосатая конфета. <b>5 в ряд</b> — радуга. <b>Т или Г</b> — взрыв вокруг.</p></div><div class="help-step"><span class="step-number">4</span><p><b>Бонусы не тратят ходы.</b> Когда цель выполнена, специальные конфеты на поле взрываются автоматически и дают бонусные очки. Квесты и достижения дают монеты. Прогресс сохраняется автоматически.</p></div></div><div class="modal-actions"><button class="primary-button" data-action="close">Всё понятно! ${icon('play')}</button></div>`;}
+else if(type==='shop'){
+  const items=BOOSTER_IDS.map(id=>[id,BOOSTER_INFO[id].name,BOOSTER_INFO[id].description,BOOSTER_INFO[id].price]);
+  html=modalHeader('Сладкие бонусы',`У тебя ${format(state.coins)} монет. Только игровые награды!`,'gift')+`<div class="modal-list">${items.map(([id,title,desc,price])=>`<div class="modal-card shop-card"><div class="booster-art">${A.booster(id)}</div><div class="quest-copy"><strong>${title} <small>• ${state.inventory[id]||0} в запасе</small></strong><p>${desc}</p></div><button class="claim-button" data-action="buy" data-id="${id}" ${state.coins<price?'disabled':''}>${price} монет</button></div>`).join('')}</div>`;
+}
+else if(type==='lives'){html=modalHeader('Жизни','Попытки бесплатны — играй в своём темпе','heart')+`<div class="victory-reward">${Array.from({length:5},(_,i)=>`<span style="opacity:${i<state.lives?1:.25}">${icon('heart')}</span>`).join('')}</div><p class="muted" style="text-align:center;margin-top:15px">${state.lives===5?'Все жизни на месте!':'Одна жизнь восстанавливается за 10 минут. Или пополни бесплатно.'}</p><div class="modal-actions"><button class="primary-button" data-action="refill" ${state.lives===5?'disabled':''}>${state.lives===5?'Жизни полные':'Пополнить бесплатно'}</button></div>`;}
+else if(type==='pause'){html=modalHeader('Маленькая пауза','Конфеты никуда не убегут','pause')+`<div class="modal-actions"><button class="primary-button" data-action="close">${icon('play')} Продолжить</button><button class="secondary-button" data-action="restart">${icon('refresh')} Заново</button></div><button class="text-button" data-action="settings">${icon('settings')} Настройки</button>`;}
+else if(type==='win'){const stars=state.completed[state.game.level]||1;html=modalHeader('Сладкая победа!',`Уровень ${state.game.level} пройден • ${level().name}`,'trophy',false)+`<div class="victory-stars">${[1,2,3].map(i=>`<span class="${i<=stars?'earned':''}">★</span>`).join('')}</div><div class="victory-reward"><span>${icon('star')} ${format(state.game.score)} очков</span><span>${icon('coin')} +${state.lastReward||50}</span></div><div class="modal-actions"><button class="secondary-button" data-action="restart">${icon('refresh')} Ещё раз</button><button class="primary-button" data-action="${state.game.level<MAX_LEVEL?'next':'map'}">${state.game.level<MAX_LEVEL?'Дальше':'Карта мира'} ${icon('arrow')}</button></div>`;}
+else if(type==='lose'){html=modalHeader('Почти получилось!','Ходы закончились, но сладкое приключение продолжается','heart',false)+`<p class="muted" style="text-align:center">Попробуй снова бесплатно или добавь 5 ходов за 60 монет.</p><div class="modal-actions"><button class="secondary-button" data-action="restart">${icon('refresh')} Ещё раз</button><button class="primary-button" data-action="extra-moves" ${state.coins<60?'disabled':''}>+5 ходов • 60</button></div>`;}
+else if(type==='reset-confirm'){html=modalHeader('Начать заново?','Все уровни, монеты и достижения будут сброшены.','refresh')+`<div class="modal-actions"><button class="secondary-button" data-action="settings">Отмена</button><button class="primary-button" data-action="reset">Сбросить</button></div>`;}
+content.innerHTML=html;modal.hidden=false;document.body.style.overflow='hidden';$$('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.action===type));setTimeout(()=>$('.modal-close',content)?.focus(),0);}
+function closeModal(){
+  if(ensureTerminalModal())return;
+  const modal=$('#modal');
+  if(!modalType&&modal.hidden)return;
+  modalType=null;modal.hidden=true;document.body.style.overflow='';$$('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.action==='home'));lastFocus?.focus?.();lastFocus=null;resetHint();
+}
+function handleBack(){
+  if(ensureTerminalModal())return;
+  if(!$('#modal').hidden){closeModal();return;}
+  showModal('pause');
+}
+function resetProgress(){if(networkActive){toast('Сброс недоступен во время онлайн-соревнования','lock');return;}uiGeneration++;state=defaultState();selected=null;activeBooster=null;busy=false;hinted=[];save();applyTheme();window.CandyAudio?.setVolume(state.settings.musicVolume);music();closeModal();renderAll();toast('Новое сладкое приключение начинается!','sparkles');}
+function action(name,el){switch(name){case'home':if(ensureTerminalModal())break;closeModal();break;case'map':showModal('map');if(el?.dataset.world)setTimeout(()=>$(`#map-world-${el.dataset.world}`)?.scrollIntoView({block:'nearest'}),50);break;case'quests':case'achievements':case'settings':case'help':case'shop':case'lives':case'reset-confirm':showModal(name);break;case'close':if(ensureTerminalModal())break;closeModal();break;case'pause':if(ensureTerminalModal())break;if(busy)return;showModal('pause');break;case'level':startLevel(Number(el.dataset.level));break;case'restart':restart();break;case'next':if(state.game.status==='won')startLevel(state.game.level+1);break;case'booster':booster(el.dataset.booster);break;case'hint':hint();break;case'daily':dailyGift();break;case'claim-quest':claimQuest(el.dataset.id);break;case'buy':buy(el.dataset.id);break;case'setting':setSetting(el.dataset.setting);break;case'theme':setTheme(el.dataset.theme);break;case'sound':setSetting('sound');sound('select');break;case'fullscreen':toggleFullscreen();break;case'refill':state.lives=5;state.lastLifeAt=Date.now();save();renderHeader();closeModal();toast('Жизни восстановлены!','heart');break;case'extra-moves':if(state.game.status!=='lost'||state.coins<60)return;state.coins-=60;state.game.moves+=5;state.game.status='playing';save();closeModal();renderAll();toast('Ещё 5 сладких ходов!','refresh');break;case'reset':resetProgress();break;}}
+function init(){document.documentElement.classList.toggle('native-android',!!window.AndroidGame);resetDaily();lifeTick();window.CandyAudio?.init({sound:state.settings.sound,music:state.settings.music,track:state.settings.musicTrack,volume:state.settings.musicVolume});applyTheme();window.addEventListener('native-theme',()=>{if(state.settings.theme==='system')applyTheme();});const themeMedia=matchMedia('(prefers-color-scheme: dark)');const themeChanged=()=>{if(state.settings.theme==='system')applyTheme();};if(themeMedia.addEventListener)themeMedia.addEventListener('change',themeChanged);else themeMedia.addListener(themeChanged);$('#art-defs').innerHTML=A.defs;$('#giftArt').innerHTML=A.gift;$('#worldIllustration').innerHTML=A.world();$$('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));$$('[data-booster-art]').forEach(el=>el.innerHTML=A.booster(el.dataset.boosterArt));renderAll();resetHint();music();if(window.AndroidGame){try{fullscreen=window.AndroidGame.isFullscreen();renderHeader();}catch{}}document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b&&!b.disabled)action(b.dataset.action,b);});$('#board').addEventListener('click',e=>{if(suppressClick){suppressClick=false;return;}const cell=e.target.closest('.cell');if(cell)selectCell(Number(cell.dataset.r),Number(cell.dataset.c));});$('#board').addEventListener('pointerdown',e=>{
+  if(!e.isPrimary||(e.pointerType==='mouse'&&e.button!==0))return;
+  if(ensureTerminalModal())return;
+  const cell=e.target.closest('.cell');if(!cell)return;
+  pointerStart={x:e.clientX,y:e.clientY,r:Number(cell.dataset.r),c:Number(cell.dataset.c),id:e.pointerId};
+  resetHint();
+});
+$('#board').addEventListener('pointermove',e=>{
+  if(!pointerStart||pointerStart.id!==e.pointerId)return;
+  const dx=e.clientX-pointerStart.x,dy=e.clientY-pointerStart.y;
+  if(Math.max(Math.abs(dx),Math.abs(dy))<12)return;
+  if(!dragState)beginDrag(pointerStart,e);else updateDrag(e);
+});
+$('#board').addEventListener('pointerup',e=>finishDrag(e));
+$('#board').addEventListener('pointercancel',e=>finishDrag(e,true));
+$('#board').addEventListener('keydown',e=>{if(ensureTerminalModal())return;const moves={ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]};if(moves[e.key]){e.preventDefault();const [dr,dc]=moves[e.key];focus={r:Math.max(0,Math.min(7,focus.r+dr)),c:Math.max(0,Math.min(7,focus.c+dc))};renderBoard();$(`[data-r="${focus.r}"][data-c="${focus.c}"]`).focus();}if(e.key==='Escape'){if(ensureTerminalModal())return;selected=null;activeBooster=null;renderAll();}});$('#modal').addEventListener('click',e=>{if(e.target===$('#modal'))closeModal();});document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(ensureTerminalModal())return;if(!$('#modal').hidden)closeModal();else{selected=null;activeBooster=null;renderAll();}}if(e.key==='Tab'&&modalType){const focusable=$$('button:not(:disabled),[tabindex="0"]',$('#modalContent'));if(!focusable.length)return;const first=focusable[0],last=focusable[focusable.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});document.addEventListener('fullscreenchange',()=>{fullscreen=!!document.fullscreenElement;document.body.classList.toggle('focus-mode',fullscreen);renderHeader();});window.addEventListener('native-window',e=>{fullscreen=!!e.detail?.fullscreen;document.body.classList.toggle('focus-mode',fullscreen);renderHeader();});document.addEventListener('visibilitychange',()=>{document.body.classList.toggle('page-hidden',document.hidden);if(document.hidden){clearTimeout(hintTimer);window.CandyAudio?.setVisible(false);}else{resetDaily();lifeTick();resetHint();window.CandyAudio?.setVisible(true);music();}});document.addEventListener('change',e=>{if(e.target.matches('[data-music-track]'))setMusicTrack(e.target.value);if(e.target.matches('[data-action="haptic-duration"],[data-action="haptic-strength"]'))updateHapticSetting(e.target,true);});document.addEventListener('input',e=>{if(e.target.matches('[data-action="music-volume"]')){state.settings.musicVolume=Number(e.target.value)/100;window.CandyAudio?.setVolume(state.settings.musicVolume);save();}if(e.target.matches('[data-action="haptic-duration"],[data-action="haptic-strength"]'))updateHapticSetting(e.target,false);});window.addEventListener('beforeunload',save);setInterval(lifeTick,30000);save();ensureTerminalModal();}
+init();
+function loadNetworkGame(snapshot){
+  if(!snapshot||!Number.isInteger(Number(snapshot.level)))return false;
+  const id=Number(snapshot.level),l=E.LEVELS[id-1];
+  if(!l||!Array.isArray(snapshot.board)||snapshot.board.length!==8)return false;
+  const previousNetwork=state.game.network?normalizeNetworkData(state.game.network):null;
+  uiGeneration++;state.game={...state.game,...copy(snapshot),level:id};
+  state.game.network=snapshot.network?normalizeNetworkData(snapshot.network):previousNetwork||freshNetworkData();
+  selected=null;activeBooster=null;busy=false;hinted=[];pointerStart=null;dragState=null;
+  save();renderAll();
+  if(networkActive&&state.game.status==='won'){
+    const data=networkData(),last=data.lastResult,score=Math.max(0,Math.round(state.game.score||0));
+    if(!last||Number(last.level)!==state.game.level||Number(last.score)!==score||data.levelScores[state.game.level]==null){const result=recordNetworkWin();announceNetworkWin(result);}
+  }
+  if(networkActive&&state.game.status==='won'&&state.game.level<MAX_LEVEL){startNetworkLevel(state.game.level+1);return true;}
+  if(state.game.status==='won'||state.game.status==='lost')ensureTerminalModal();else closeModal();
+  resetHint();return true;
+}
+// Public diagnostics and network recovery controls for the online shell and tests.
+window.CandyBloom={getState:()=>copy(state),getMoves:()=>E.findMoves(state.game.board),isBusy:()=>busy,isNetworkActive:()=>networkActive,getTheme:()=>resolvedTheme(),getSystemDark:systemDark,getAudioState:()=>window.CandyAudio?.getState(),showModal,closeModal,handleBack,render:renderAll,startLevel,setNetworkActive,setNetworkProfile,startNetworkLevel,loadNetworkGame};
+})();
