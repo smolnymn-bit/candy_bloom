@@ -325,7 +325,7 @@
     const out=new Set(), add=(r,c)=>{if(inBounds(r,c)&&board[r][c])out.add(key(r,c));};
     if(piece.type==='rainbow') {
       if(other&&other.type==='rainbow') {for(let r=0;r<SIZE;r++)for(let c=0;c<SIZE;c++)add(r,c);}
-      else {const type=other?other.type:board[p.r][p.c].type;for(let r=0;r<SIZE;r++)for(let c=0;c<SIZE;c++)if(type===board[r][c].type||board[r][c].type==='rainbow')add(r,c);}
+      else {const type=other?other.type:board[p.r][p.c].type;for(let r=0;r<SIZE;r++)for(let c=0;c<SIZE;c++)if(board[r][c]&&(type===board[r][c].type||board[r][c].type==='rainbow'))add(r,c);}
     } else if(piece.special==='row') {for(let c=0;c<SIZE;c++)add(p.r,c);}
     else if(piece.special==='column') {for(let r=0;r<SIZE;r++)add(r,p.c);}
     else if(piece.special==='wrapped') {for(let r=p.r-1;r<=p.r+1;r++)for(let c=p.c-1;c<=p.c+1;c++)add(r,c);}

@@ -143,14 +143,114 @@ function blastEffects(activations){
     if(!['row','column','wrapped','cross','rainbow'].includes(a.special))make('blast-ring',{left:(cr.left-rect.left-cr.width/2)+'px',top:(cr.top-rect.top-cr.height/2)+'px',width:(cr.width*2)+'px',height:(cr.height*2)+'px'});
   });
 }
-function renderBoard(opts={}){const board=$('#board'),clearing=new Set((opts.clearing||[]).map(p=>E.key(p.r,p.c))),drops=new Map((opts.drops||[]).map(p=>[E.key(p.r,p.c),p.distance])),activating=new Map((opts.activations||[]).map(a=>[E.key(a.r,a.c),a]));board.classList.toggle('auto-complete',!!opts.auto);board.innerHTML='';for(let r=0;r<8;r++)for(let c=0;c<8;c++){const piece=state.game.board[r][c],k=E.key(r,c),el=document.createElement('button');el.type='button';el.className='cell';el.dataset.r=r;el.dataset.c=c;el.dataset.candy=piece?.type||'';el.dataset.special=piece?.special||'';const frozen=Number(state.game.frozen?.[k])>0,crate=Number(state.game.crates?.[k])>0,dynamite=Number(state.game.dynamite?.[k])||0;if(frozen)el.classList.add('frozen');if(crate){el.classList.add('crate');el.disabled=true;}if(dynamite)el.classList.add('dynamite');el.setAttribute('role','gridcell');el.setAttribute('aria-label',`Строка ${r+1}, столбец ${c+1}: ${E.NAMES[piece?.type]||'пусто'} конфета${piece?.special?', бонус':''}${frozen?', заморожено':''}${crate?', заколочено':''}${dynamite?`, динамит ${dynamite}`:''}`);el.setAttribute('aria-selected',selected?.r===r&&selected?.c===c?'true':'false');el.tabIndex=focus.r===r&&focus.c===c?0:-1;if(selected?.r===r&&selected?.c===c)el.classList.add('selected');if(hinted.some(p=>p.r===r&&p.c===c))el.classList.add('hinted');if(clearing.has(k))el.classList.add('clearing');if(activating.has(k)){const a=activating.get(k);el.classList.add('detonating',`auto-${a.special}`);el.style.setProperty('--auto-delay',`${Math.min([...activating.keys()].indexOf(k)*90,540)}ms`);}if(drops.has(k)){el.classList.add('falling');el.style.setProperty('--distance',drops.get(k));el.style.setProperty('--delay',`${Math.min(c*12,70)}ms`);}if(opts.swapping?.some(p=>p.r===r&&p.c===c)){
-    const other=opts.swapping.find(p=>p.r!==r||p.c!==c);el.classList.add('swapping');
-    if(other){
-      let x=(other.c-c)*100,y=(other.r-r)*100;const motion=opts.dragMotion;
-      if(motion){const first=opts.swapping[0],delta=(r===first.r&&c===first.c?-1:1)*(Number(motion.offset)||0),suffix=`${delta>=0?'+':'-'} ${Math.abs(delta)}px`;if(motion.axis==='x')x=`calc(${x}% ${suffix})`;else y=`calc(${y}% ${suffix})`;}
-      el.style.setProperty('--swap-x',typeof x==='number'?`${x}%`:x);el.style.setProperty('--swap-y',typeof y==='number'?`${y}%`:y);
+function renderBoard(opts={}){
+  const board=$('#board');if(!board)return;
+  const clearing=new Set((opts.clearing||[]).map(p=>E.key(p.r,p.c)));
+  const drops=new Map((opts.drops||[]).map(p=>[E.key(p.r,p.c),p.distance]));
+  const activating=new Map((opts.activations||[]).map(a=>[E.key(a.r,a.c),a]));
+  const swapping=opts.swapping||[],swapKeys=new Set(swapping.map(p=>E.key(p.r,p.c)));
+  const invalidKeys=new Set((opts.invalid||[]).map(p=>E.key(p.r,p.c)));
+  const hintedKeys=new Set(hinted.map(p=>E.key(p.r,p.c)));
+  const selectedKey=selected?E.key(selected.r,selected.c):null;
+  const motionClasses=['clearing','falling','swapping','invalid','detonating'];
+  const oldCells=Array.from(board.children).filter(el=>el.classList?.contains('cell'));
+  const byPosition=new Map();
+  for(const el of oldCells){
+    const r=Number(el.dataset.r),c=Number(el.dataset.c);
+    if(Number.isInteger(r)&&Number.isInteger(c))byPosition.set(`${r},${c}`,el);
+  }
+  const used=new Set();
+  const setAttr=(el,name,value)=>{if(el.getAttribute(name)!==value)el.setAttribute(name,value);};
+  for(let r=0;r<8;r++)for(let c=0;c<8;c++){
+    const k=E.key(r,c),position=`${r},${c}`;
+    let el=byPosition.get(position);
+    if(!el){
+      el=document.createElement('button');el.type='button';el.className='cell';
+      el.dataset.r=r;el.dataset.c=c;el.setAttribute('role','gridcell');board.append(el);
     }
-  }if(opts.invalid?.some(p=>p.r===r&&p.c===c))el.classList.add('invalid');if(state.game.jelly?.[k])el.classList.add('jelly');if(piece)el.innerHTML=candy(piece.type,piece.special);if(crate)el.innerHTML='<span class="crate-block" aria-hidden="true">▦</span>';if(dynamite)el.dataset.fuse=dynamite;if(frozen)el.insertAdjacentHTML('beforeend','<span class="frozen-overlay" aria-hidden="true">❄</span>');if(dynamite)el.insertAdjacentHTML('beforeend',`<span class="dynamite-overlay" aria-hidden="true">✹<small>${dynamite}</small></span>`);board.append(el);}board.setAttribute('aria-busy',busy?'true':'false');}
+    used.add(el);
+    const piece=state.game.board[r][c],frozen=Number(state.game.frozen?.[k])>0;
+    const crate=Number(state.game.crates?.[k])>0,dynamite=Number(state.game.dynamite?.[k])||0;
+    const nextType=piece?.type||'',nextSpecial=piece?.special||'',nextId=piece?.id==null?'':String(piece.id);
+    const previousId=el.dataset.pieceId||'',previousType=el.dataset.candy||'',previousSpecial=el.dataset.special||'';
+    const identityChanged=el.dataset.rendered!=='true'||previousId!==nextId||previousType!==nextType||previousSpecial!==nextSpecial;
+    // Update only the candy artwork when its visible type/special changes.
+    // Stable nodes are important: replacing them restarts CSS animations.
+    const artType=piece&&(piece.type==='rainbow'||piece.special==='rainbow')?'rainbow':nextType;
+    const artSpecial=artType==='rainbow'?'':nextSpecial;
+    const desiredArt=!crate&&piece?`${artType}|${artSpecial}`:'';
+    let art=$('.candy-art',el),currentArt='';
+    if(art){
+      const oldType=art.dataset.artType==null?previousType:art.dataset.artType;
+      const oldSpecial=art.dataset.artSpecial==null?previousSpecial:art.dataset.artSpecial;
+      currentArt=`${oldType}|${oldSpecial}`;
+    }
+    if(desiredArt&&currentArt!==desiredArt){
+      const template=document.createElement('template');template.innerHTML=candy(artType,artSpecial);
+      const nextArt=template.content.firstElementChild;
+      if(nextArt){
+        nextArt.dataset.artType=artType;nextArt.dataset.artSpecial=artSpecial;
+        if(art)art.replaceWith(nextArt);else el.prepend(nextArt);
+      }
+    }else if(!desiredArt&&art)art.remove();
+    else if(art){art.dataset.artType=artType;art.dataset.artSpecial=artSpecial;}
+    let crateBlock=$('.crate-block',el);
+    if(crate&&!crateBlock){
+      crateBlock=document.createElement('span');crateBlock.className='crate-block';crateBlock.setAttribute('aria-hidden','true');crateBlock.textContent='▦';el.append(crateBlock);
+    }else if(!crate&&crateBlock)crateBlock.remove();
+    let frozenOverlay=$('.frozen-overlay',el);
+    if(frozen&&!frozenOverlay)el.insertAdjacentHTML('beforeend','<span class="frozen-overlay" aria-hidden="true">❄</span>');
+    else if(!frozen&&frozenOverlay)frozenOverlay.remove();
+    let dynamiteOverlay=$('.dynamite-overlay',el);
+    if(dynamite){
+      if(!dynamiteOverlay){el.insertAdjacentHTML('beforeend',`<span class="dynamite-overlay" aria-hidden="true">✹<small>${dynamite}</small></span>`);dynamiteOverlay=$('.dynamite-overlay',el);}
+      const small=$('small',dynamiteOverlay);if(small&&small.textContent!==String(dynamite))small.textContent=String(dynamite);
+    }else if(dynamiteOverlay)dynamiteOverlay.remove();
+    el.dataset.pieceId=nextId;el.dataset.candy=nextType;el.dataset.special=nextSpecial;el.dataset.rendered='true';
+    if(dynamite)el.dataset.fuse=String(dynamite);else delete el.dataset.fuse;
+    el.disabled=crate;
+    el.classList.toggle('frozen',frozen);el.classList.toggle('crate',crate);el.classList.toggle('dynamite',!!dynamite);
+    el.classList.toggle('jelly',!!state.game.jelly?.[k]);el.classList.toggle('selected',selectedKey===k);el.classList.toggle('hinted',hintedKeys.has(k));
+    setAttr(el,'aria-label',`Строка ${r+1}, столбец ${c+1}: ${E.NAMES[piece?.type]||'пусто'} конфета${piece?.special?', бонус':''}${frozen?', заморожено':''}${crate?', заколочено':''}${dynamite?`, динамит ${dynamite}`:''}`);
+    setAttr(el,'aria-selected',selectedKey===k?'true':'false');el.tabIndex=focus.r===r&&focus.c===c?0:-1;
+    const desiredMotion=new Set();
+    if(clearing.has(k))desiredMotion.add('clearing');
+    if(activating.has(k))desiredMotion.add('detonating');
+    // A drop is animated only when the piece at this cell really changed.
+    if(drops.has(k)&&identityChanged)desiredMotion.add('falling');
+    if(swapKeys.has(k))desiredMotion.add('swapping');
+    if(invalidKeys.has(k))desiredMotion.add('invalid');
+    for(const cls of motionClasses){
+      if(desiredMotion.has(cls)){
+        if(el.classList.contains(cls)){el.classList.remove(cls);void el.offsetWidth;}
+        el.classList.add(cls);
+      }else el.classList.remove(cls);
+    }
+    for(const cls of [...el.classList])if(cls.startsWith('auto-'))el.classList.remove(cls);
+    if(activating.has(k)){
+      const a=activating.get(k);el.classList.add(`auto-${a.special}`);
+      el.style.setProperty('--auto-delay',`${Math.min([...activating.keys()].indexOf(k)*90,540)}ms`);
+    }else el.style.removeProperty('--auto-delay');
+    if(desiredMotion.has('falling')){
+      el.style.setProperty('--distance',String(Math.max(1,Number(drops.get(k))||1)));
+      el.style.setProperty('--delay',`${Math.min(c*12,70)}ms`);
+    }else{el.style.removeProperty('--distance');el.style.removeProperty('--delay');}
+    if(desiredMotion.has('swapping')){
+      const other=swapping.find(p=>p.r!==r||p.c!==c);
+      if(other){
+        let x=(other.c-c)*100,y=(other.r-r)*100;const motion=opts.dragMotion;
+        if(motion){
+          const first=swapping[0],delta=(r===first.r&&c===first.c?-1:1)*(Number(motion.offset)||0),suffix=`${delta>=0?'+':'-'} ${Math.abs(delta)}px`;
+          if(motion.axis==='x')x=`calc(${x}% ${suffix})`;else y=`calc(${y}% ${suffix})`;
+        }
+        el.style.setProperty('--swap-x',typeof x==='number'?`${x}%`:x);el.style.setProperty('--swap-y',typeof y==='number'?`${y}%`:y);
+      }
+    }else{el.style.removeProperty('--swap-x');el.style.removeProperty('--swap-y');}
+  }
+  for(const el of oldCells)if(!used.has(el))el.remove();
+  board.classList.toggle('auto-complete',!!opts.auto);
+  board.setAttribute('aria-busy',busy?'true':'false');
+}
 function targetValue(){const l=level();return l.kind==='score'?state.game.score:l.kind==='jelly'?l.target-Object.keys(state.game.jelly||{}).length:(state.game.collected[l.targetType]||0);}
 function renderHUD(){const l=level(),w=world(),v=targetValue();$('#levelKicker').textContent=`УРОВЕНЬ ${l.id}`;$('#levelWorld').textContent=w.name.toUpperCase();$('#levelTitle').textContent=l.name;$('#movesCount').textContent=state.game.moves;$('#movesCount').style.color=state.game.moves<=5?'#ed5b96':'';$('#targetCount').innerHTML=`${format(v)} <small>/ ${format(l.target)}</small>`;$('#targetProgress').style.width=Math.min(100,v/l.target*100)+'%';$('#targetCandy').innerHTML=l.kind==='score'?icon('star'):l.kind==='jelly'?icon('sparkles'):candy(l.targetType);$('#targetCandy').setAttribute('title',l.kind==='score'?'Набери очки':l.kind==='jelly'?'Очисти желе':`Собери ${l.target} ${E.NAMES[l.targetType]} конфет`);$('#scoreCount').textContent=format(state.game.score);const stars=E.stars(l,state.game.score);$$('#starMeter span').forEach((el,i)=>el.classList.toggle('earned',i<stars));$('#boardHint').textContent=activeBooster==='hammer'?'Выбери конфету — молоток уберёт её':activeBooster==='rainbow'?'Выбери цвет — радуга уберёт все конфеты этого цвета':activeBooster==='blast'?'Выбери центр — супер-взрыв очистит область 3×3':activeBooster==='storm'?'Выбери цвет — супер-радуга уберёт цвет и специальные':state.game.status==='won'?'Уровень пройден! Выбери «Ещё раз» или продолжение.':state.game.status==='lost'?'Ходы закончились. Выбери «Ещё раз» или добавь ходы.':l.mechanics&&(l.mechanics.frozen||l.mechanics.crates||l.mechanics.dynamite)?'Разбей лёд и ящики; динамит взорвётся по фитилю!':'Меняй соседние конфеты. Собери 3 в ряд!';}
 function renderHeader(){window.CandyAudio?.setSound(state.settings.sound);$('#livesCount').textContent=state.lives;$('#coinsCount').textContent=format(state.coins);$('#soundButton').innerHTML=icon(state.settings.sound?'sound':'mute');$('#soundButton').setAttribute('aria-label',state.settings.sound?'Выключить звуки':'Включить звуки');$('#fullscreenButton').innerHTML=icon(fullscreen?'window':'fullscreen');$('#fullscreenButton').setAttribute('aria-label',fullscreen?'Оконный режим':'Полный экран');$('#fullscreenButton').title=fullscreen?'Оконный режим':'Полный экран';}
