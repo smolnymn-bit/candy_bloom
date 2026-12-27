@@ -5,7 +5,7 @@
   const renderSite = !window.AndroidGame;
   const remoteHost = renderSite && new URLSearchParams(location.search).get('host') === '1' && !!window.CandyRenderHost?.isRemoteHost;
   const isHost = !!window.AndroidGame || remoteHost;
-  const TOTAL_LEVELS = window.CandyEngine?.LEVELS?.length || 60;
+  const TOTAL_LEVELS = '∞';
   const enabledKey = 'candy-bloom-online-enabled';
   const deviceKey = 'candy-bloom-online-device-id';
   const profileKey = 'candy-bloom-online-profile';
@@ -324,7 +324,7 @@
     const players = rating && Array.isArray(rating.players) ? rating.players : [];
     if (!match || (!players.length && !match.active)) { panel.hidden = true; return; }
     panel.hidden = false;
-    const rows = players.map(player => `<div class="online-rating-row"><span>${avatarMarkup(player.avatar, 28)} <b>${esc(player.name)}</b></span><small>${Number(player.levelsCompleted || 0)}/${TOTAL_LEVELS} уровней</small><strong>${formatNumber(player.totalScore)} бал.</strong></div>`).join('');
+    const rows = players.map(player => `<div class="online-rating-row"><span>${avatarMarkup(player.avatar, 28)} <b>${esc(player.name)}</b></span><small>${Number(player.levelsCompleted || 0)} уровней • бесконечно</small><strong>${formatNumber(player.totalScore)} бал.</strong></div>`).join('');
     let result = '<small class="online-rating-help">Рейтинг обновляется после каждого уровня</small>';
     if (rating?.complete && rating.finalWinner) {
       const winner = rating.finalWinner;
@@ -335,11 +335,17 @@
     } else if (rating?.winner) {
       const leader = rating.winner;
       result = `<div class="online-winner">Текущий лидер: <b>${esc(leader.name)}</b> — ${formatNumber(leader.totalScore)} баллов</div>`;
+    } else if (rating?.currentLeader) {
+      const leader = rating.currentLeader;
+      result = `<div class="online-winner">Текущий лидер: <b>${esc(leader.name)}</b> — ${formatNumber(leader.totalScore)} баллов</div>`;
+    } else if (rating?.currentDraw) {
+      const names = (rating.currentLeaders || []).map(player => player.name).join(', ');
+      result = `<div class="online-winner">Текущая ничья: <b>${esc(names)}</b></div>`;
     } else if (rating?.draw) {
       const names = (rating.leaders || []).map(player => player.name).join(', ');
       result = `<div class="online-winner">Текущая ничья: <b>${esc(names)}</b></div>`;
     }
-    panel.innerHTML = `<div class="online-rating-title"><strong>Рейтинг соревнования</strong><small>Побеждает максимум баллов после всех ${TOTAL_LEVELS} уровней</small></div>${rows || '<small class="online-rating-help">Ожидаем результаты игроков</small>'}${result}`;
+    panel.innerHTML = `<div class="online-rating-title"><strong>Рейтинг соревнования</strong><small>Побеждает максимум баллов в бесконечном соревновании</small></div>${rows || '<small class="online-rating-help">Ожидаем результаты игроков</small>'}${result}`;
     const signature = rating ? `${rating.updatedAt || ''}:${rating.complete ? 'complete' : 'playing'}:${rating.finalWinner?.deviceId || ''}:${rating.finalWinner?.totalScore || ''}:${rating.finalDraw ? 'draw' : ''}` : '';
     if (rating?.complete && rating.finalWinner && signature !== finalSignature) {
       finalSignature = signature;

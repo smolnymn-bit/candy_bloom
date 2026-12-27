@@ -37,6 +37,26 @@
     {id:'path-boosters', title:'Стратег', description:'Используй 8 бонусов за всё время', stat:'boosters', target:8, reward:160, icon:'gift'}
   ];
 
+  // Separate, harder quests appear after the original sixty-level journey.
+  // They use lifetime counters, but have their own claim list and level gate.
+  const CHALLENGES = [
+    {id:'challenge-ice',minLevel:61,title:'Ледяной вызов',description:'Разбей 8 ледяных ячеек после уровня 60',stat:'frozen',target:8,reward:180,icon:'sparkles',item:{id:'blast',amount:1},spin:true},
+    {id:'challenge-crates',minLevel:70,title:'Разбор ящиков',description:'Разбей 6 заколоченных ячеек',stat:'crates',target:6,reward:220,icon:'gift',item:{id:'hammer',amount:2},spin:true},
+    {id:'challenge-dynamite',minLevel:80,title:'Динамитный каскад',description:'Взорвите 3 динамита',stat:'dynamite',target:3,reward:260,icon:'bolt',item:{id:'rainbow',amount:1},spin:true},
+    {id:'challenge-combo',minLevel:100,title:'Мастер усложнений',description:'Сделай 15 комбо на новых уровнях',stat:'combos',target:15,reward:300,icon:'star',item:{id:'storm',amount:1},spin:true},
+    {id:'challenge-600',minLevel:600,title:'Бесконечный путь',description:'Пройди 20 уровней после открытия 600-го чекпоинта',stat:'wins',target:20,reward:500,icon:'trophy',item:{id:'superMoves',amount:2},spin:true}
+  ];
+  const WHEEL_REWARDS = [
+    {id:'coins',label:'Игровые монеты',amount:100,icon:'coin'},
+    {id:'hammer',label:'Молоток',amount:1,icon:'gift'},
+    {id:'rainbow',label:'Радужный бустер',amount:1,icon:'sparkles'},
+    {id:'blast',label:'Супер-взрыв',amount:1,icon:'bolt'},
+    {id:'lives',label:'Жизнь',amount:1,icon:'heart'},
+    {id:'shuffle',label:'Перемешивание',amount:1,icon:'refresh'},
+    {id:'superMoves',label:'Пять дополнительных ходов',amount:1,icon:'refresh'},
+    {id:'coins',label:'Большой приз: монеты',amount:250,icon:'coin'}
+  ];
+  const CHALLENGE_STATS = [...new Set(CHALLENGES.map(q => q.stat))];
   const DAILY_STATS = [...new Set(DAILY.map(q => q.stat))];
   const WEEKLY_STATS = [...new Set(WEEKLY.map(q => q.stat))];
   const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
@@ -79,7 +99,14 @@
   }
 
   function freshPath() { return {claimed:[]}; }
+  function freshChallenges() {
+    const progress={claimed:[]};
+    for(const stat of CHALLENGE_STATS) progress[stat]=0;
+    return progress;
+  }
+  function freshWheel() { return {dailyDate:null,levelSpins:0,questSpins:0,questSpinsUsed:0,spins:0,lastReward:null}; }
   const claimedList = value => Array.isArray(value) ? value.filter(id => typeof id === 'string') : [];
+  const nonNegative = value => Number.isFinite(Number(value)) && Number(value)>=0 ? Number(value) : 0;
 
   function normalizeDaily(value, date) {
     const fresh = freshDaily(date), source = value && typeof value === 'object' ? value : {};
@@ -105,16 +132,29 @@
     const source = value && typeof value === 'object' ? value : {};
     return {...freshPath(), ...source, claimed:claimedList(source.claimed)};
   }
+  function normalizeChallenges(value) {
+    const source=value&&typeof value==='object'?value:{},fresh=freshChallenges(),result={...fresh,...source,claimed:claimedList(source.claimed)};
+    for(const stat of CHALLENGE_STATS) result[stat]=nonNegative(source[stat]);
+    return result;
+  }
+  function normalizeWheel(value) {
+    const source=value&&typeof value==='object'?value:{},result={...freshWheel(),...source};
+    result.dailyDate=typeof source.dailyDate==='string'?source.dailyDate:null;
+    for(const key of ['levelSpins','questSpins','questSpinsUsed','spins']) result[key]=nonNegative(source[key]);
+    result.lastReward=typeof source.lastReward==='string'?source.lastReward:null;
+    return result;
+  }
 
   function bucket(state, category) {
     if (category === 'daily') return state.daily;
     if (category === 'weekly') return state.weekly;
     if (category === 'path') return state.path;
+    if (category === 'challenge') return state.challenges;
     return null;
   }
 
   function questsFor(category) {
-    return category === 'daily' ? DAILY : category === 'weekly' ? WEEKLY : category === 'path' ? PATH : [];
+    return category === 'daily' ? DAILY : category === 'weekly' ? WEEKLY : category === 'path' ? PATH : category === 'challenge' ? CHALLENGES : [];
   }
 
   function findQuest(category, id) {
@@ -122,13 +162,16 @@
   }
 
   function categoryFor(id) {
-    return DAILY.some(q => q.id === id) ? 'daily' : WEEKLY.some(q => q.id === id) ? 'weekly' : PATH.some(q => q.id === id) ? 'path' : null;
+    return DAILY.some(q => q.id === id) ? 'daily' : WEEKLY.some(q => q.id === id) ? 'weekly' : PATH.some(q => q.id === id) ? 'path' : CHALLENGES.some(q => q.id === id) ? 'challenge' : null;
   }
 
   function value(state, category, quest) {
     if (!quest) return 0;
     if (category === 'path') return number(state.stats && state.stats[quest.stat]);
     return number(bucket(state, category) && bucket(state, category)[quest.stat]);
+  }
+  function questLocked(state, quest) {
+    return !!(quest&&quest.minLevel&&Number(state&&state.unlocked||1)<quest.minLevel);
   }
 
   function isClaimed(state, category, quest) {
@@ -144,6 +187,7 @@
 
   function canClaim(state, category, quest) {
     if (!state || !quest || isClaimed(state, category, quest)) return false;
+    if (questLocked(state,quest)) return false;
     if (value(state, category, quest) < quest.target) return false;
     if (category === 'weekly' && weeklyLocked(state, quest)) return false;
     return true;
@@ -164,12 +208,64 @@
   function track(state, stat, amount=1, date) {
     const delta = number(amount);
     if (!state || !stat || delta <= 0) return;
-    const daily = normalizeDaily(state.daily, date), weekly = normalizeWeekly(state.weekly, date);
+    const daily = normalizeDaily(state.daily, date), weekly = normalizeWeekly(state.weekly, date), challenges=normalizeChallenges(state.challenges);
     if (has(daily, stat)) daily[stat] = number(daily[stat]) + delta;
     if (has(weekly, stat)) weekly[stat] = number(weekly[stat]) + delta;
+    const levelNumber=Number(state.game&&state.game.level)||1;
+    for(const quest of CHALLENGES)if(quest.stat===stat&&levelNumber>=quest.minLevel)challenges[stat]=number(challenges[stat])+delta;
     state.daily = daily;
     state.weekly = weekly;
+    state.challenges = challenges;
+  }
+  function trackChallenge(state, stat, amount=1) {
+    const delta=number(amount);if(!state||!stat||delta<=0||!CHALLENGE_STATS.includes(stat))return;
+    const challenges=normalizeChallenges(state.challenges),levelNumber=Number(state.game&&state.game.level)||1;
+    if(levelNumber>=Math.min(...CHALLENGES.filter(q=>q.stat===stat).map(q=>q.minLevel)))challenges[stat]=number(challenges[stat])+delta;
+    state.challenges=challenges;
   }
 
-  return {DAILY,WEEKLY,PATH,dateKey,weekKey,freshDaily,freshWeekly,freshPath,normalizeDaily,normalizeWeekly,normalizePath,findQuest,categoryFor,value,isClaimed,weeklyLocked,canClaim,claim,track};
+  function completedLevelSpins(state) {
+    return Object.keys(state&&state.completed||{}).filter(id=>Number(id)%10===0&&Number(state.completed[id])>0).length;
+  }
+  function wheelStatus(state,date) {
+    const wheel=normalizeWheel(state&&state.wheel),day=dateKey(date);
+    return {
+      daily:wheel.dailyDate!==day,
+      level:Math.max(0,completedLevelSpins(state)-wheel.levelSpins),
+      quest:Math.max(0,wheel.questSpins-wheel.questSpinsUsed),
+      wheel
+    };
+  }
+  function grantWheelSpin(state,source='quest',amount=1) {
+    if(!state)return 0;
+    const wheel=normalizeWheel(state.wheel),delta=Math.max(1,Math.floor(number(amount)));
+    if(source==='quest')wheel.questSpins+=delta;
+    else if(source==='level')wheel.levelSpins=Math.max(0,wheel.levelSpins-delta);
+    state.wheel=wheel;return delta;
+  }
+  function spinWheel(state,source,date,rng=Math.random) {
+    if(!state)return null;
+    const status=wheelStatus(state,date);
+    if(source==='daily'&&!status.daily)return null;
+    if(source==='level'&&status.level<=0)return null;
+    if(source==='quest'&&status.quest<=0)return null;
+    if(!['daily','level','quest'].includes(source))return null;
+    const wheel=normalizeWheel(state.wheel);state.wheel=wheel;
+    const value=number(rng()),index=Math.min(WHEEL_REWARDS.length-1,Math.max(0,Math.floor(value*WHEEL_REWARDS.length)));
+    const reward={...WHEEL_REWARDS[index]},beforeCoins=number(state.coins),beforeLives=number(state.lives);
+    state.coins=beforeCoins;state.lives=beforeLives;state.inventory=state.inventory&&typeof state.inventory==='object'?state.inventory:{};
+    let actual=reward.amount;
+    if(reward.id==='coins')state.coins+=reward.amount;
+    else if(reward.id==='lives') {
+      state.lives=Math.min(5,beforeLives+reward.amount);actual=state.lives-beforeLives;
+      if(actual<=0){state.coins+=50;reward.bonusCoins=50;}
+    } else state.inventory[reward.id]=(Number(state.inventory[reward.id])||0)+reward.amount;
+    if(source==='daily')wheel.dailyDate=dateKey(date);
+    else if(source==='level')wheel.levelSpins++;
+    else wheel.questSpinsUsed++;
+    wheel.spins++;wheel.lastReward=reward.id;
+    return {source,reward:{...reward,amount:actual},coins:state.coins-beforeCoins,lives:state.lives-beforeLives,wheel:normalizeWheel(wheel)};
+  }
+
+  return {DAILY,WEEKLY,PATH,CHALLENGES,WHEEL_REWARDS,dateKey,weekKey,freshDaily,freshWeekly,freshPath,freshChallenges,freshWheel,normalizeDaily,normalizeWeekly,normalizePath,normalizeChallenges,normalizeWheel,findQuest,categoryFor,value,questLocked,isClaimed,weeklyLocked,canClaim,claim,track,trackChallenge,completedLevelSpins,wheelStatus,grantWheelSpin,spinWheel};
 });
