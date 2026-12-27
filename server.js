@@ -10,10 +10,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-const MAX_LEVEL = 60;
+const MAX_LEVEL = Number.MAX_SAFE_INTEGER;
+const MAX_RATING_ENTRIES = 10000;
 const MAX_BODY = 256 * 1024;
-// Keep the sum of 60 rating values within JavaScript's safe integer range.
-const MAX_RATING_VALUE = Math.floor(Number.MAX_SAFE_INTEGER / MAX_LEVEL);
+// Bound each rating value so a sanitized map stays within safe integer totals.
+const MAX_RATING_VALUE = Math.floor(Number.MAX_SAFE_INTEGER / MAX_RATING_ENTRIES);
 const INVITE_TTL_MS = 15 * 60 * 1000;
 const PORT = Number(process.env.PORT || 10000);
 const WEB_ROOT = path.join(__dirname, 'web');
@@ -68,13 +69,36 @@ function validNetworkProfile(game) {
 function numericMap(value) {
   const result = {};
   if (!isObject(value)) return result;
-  for (let level = 1; level <= MAX_LEVEL; level++) {
-    const key = String(level);
-    if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
-    const number = Number(value[key]);
+  const entries = Object.entries(value)
+    .filter(([key]) => /^\d+$/.test(key) && Number.isSafeInteger(Number(key)) && Number(key) >= 1 && Number(key) <= MAX_LEVEL)
+    .sort((a, b) => Number(a[0]) - Number(b[0]))
+    .slice(0, MAX_RATING_ENTRIES);
+  for (const [key, value] of entries) {
+    const number = Number(value);
     if (Number.isFinite(number) && number >= 0 && Math.round(number) <= MAX_RATING_VALUE) result[key] = number;
   }
   return result;
+}
+
+function networkTotals(network) {
+  let totalScore = 0, totalTimeMs = 0, completed = 0;
+  const scores = network && network.levelScores || {};
+  const times = network && network.levelTimes || {};
+  while (Object.prototype.hasOwnProperty.call(scores, String(completed + 1))) {
+    const level = completed + 1, score = Number(scores[level]);
+    if (!Number.isFinite(score) || score < 0) break;
+    totalScore += Math.round(score);
+    const time = Number(times[level]);
+    if (Number.isFinite(time) && time >= 0) totalTimeMs += Math.round(time);
+    completed = level;
+  }
+  return {totalScore, totalTimeMs, completed};
+}
+
+function isFinishedNetwork(value, completed) {
+  // Only the legacy sixty-level save may be finished. New endless clients
+  // explicitly clear the flag when they advance to level 61.
+  return completed === 60 && (value.finished === true || value.finished == null);
 }
 
 /* Keep the client's network format, but recalculate derived rating fields. */
@@ -92,21 +116,13 @@ function normalizeNetwork(value) {
     ? Number(value.levelStartedAt) : Date.now();
   network.eventCounter = Number.isFinite(Number(value.eventCounter)) && Number(value.eventCounter) >= 0
     ? Number(value.eventCounter) : 0;
-  let totalScore = 0;
-  let totalTimeMs = 0;
-  let completed = 0;
-  for (let level = 1; level <= MAX_LEVEL; level++) {
-    const key = String(level);
-    if (!Object.prototype.hasOwnProperty.call(network.levelScores, key)) break;
-    totalScore += Math.round(network.levelScores[key]);
-    const time = network.levelTimes[key];
-    if (Number.isFinite(time) && time >= 0) totalTimeMs += Math.round(time);
-    completed = level;
-  }
-  network.totalScore = Math.round(totalScore);
-  network.totalTimeMs = Math.round(totalTimeMs);
-  network.levelsCompleted = completed;
-  network.finished = completed >= MAX_LEVEL;
+  const totals = networkTotals(network);
+  network.totalScore = totals.totalScore;
+  network.totalTimeMs = totals.totalTimeMs;
+  network.levelsCompleted = totals.completed;
+  // New clients explicitly send finished=false in endless mode. An omitted
+  // flag at exactly sixty is accepted for compatibility with the old client.
+  network.finished = isFinishedNetwork(value, totals.completed);
   network.finishedAt = network.finished
     ? (Number.isFinite(Number(value.finishedAt)) && Number(value.finishedAt) > 0 ? Number(value.finishedAt) : Date.now())
     : null;
@@ -117,7 +133,7 @@ function normalizeNetwork(value) {
 function sanitizeGame(value) {
   if (!isObject(value)) throw new ApiError(400, 'Пустое состояние игры.');
   const level = Number(value.level);
-  if (!Number.isInteger(level) || level < 1 || level > MAX_LEVEL) {
+  if (!Number.isSafeInteger(level) || level < 1 || level > MAX_LEVEL) {
     throw new ApiError(400, 'Некорректный уровень игры.');
   }
   if (!Array.isArray(value.board) || value.board.length !== 8
@@ -151,26 +167,18 @@ function ratingPlayer(deviceId, game) {
   const network = game.network;
   const scores = numericMap(network.levelScores);
   const times = numericMap(network.levelTimes);
-  let totalScore = 0;
-  let totalTimeMs = 0;
-  let completed = 0;
-  for (let level = 1; level <= MAX_LEVEL; level++) {
-    const key = String(level);
-    if (!Object.prototype.hasOwnProperty.call(scores, key)) break;
-    totalScore += Math.round(scores[key]);
-    if (Object.prototype.hasOwnProperty.call(times, key)) totalTimeMs += Math.round(times[key]);
-    completed = level;
-  }
+  const totals = networkTotals({levelScores:scores,levelTimes:times});
+  const finished = isFinishedNetwork(network, totals.completed);
   return {
     deviceId,
     name: network.name.trim(),
     avatar: network.avatar,
-    levelsCompleted: completed,
-    totalScore: Math.round(totalScore),
-    totalTimeMs: Math.round(totalTimeMs),
-    finished: completed >= MAX_LEVEL,
-    finishedAt: completed >= MAX_LEVEL ? Number(network.finishedAt || 0) : 0,
-    level: clampLevel(game.level || completed + 1),
+    levelsCompleted: totals.completed,
+    totalScore: totals.totalScore,
+    totalTimeMs: totals.totalTimeMs,
+    finished,
+    finishedAt: finished ? Number(network.finishedAt || 0) : 0,
+    level: clampLevel(game.level || totals.completed + 1),
     levelScores: copy(scores),
     levelTimes: copy(times),
     lastResult: isObject(network.lastResult) ? copy(network.lastResult) : null
@@ -190,10 +198,17 @@ function calculateRating(hostGame, guestGame) {
   const bestScore = finished.length ? Math.max(...finished.map(player => player.totalScore)) : null;
   const leaders = bestScore == null ? [] : finished.filter(player => player.totalScore === bestScore);
   const winner = leaders.length === 1 ? copy(leaders[0]) : null;
+  const ranked = finished.length ? finished : players;
+  const currentBest = ranked.length ? Math.max(...ranked.map(player => player.totalScore)) : null;
+  const currentLeaders = currentBest == null ? [] : ranked.filter(player => player.totalScore === currentBest);
+  const currentLeader = currentLeaders.length === 1 ? copy(currentLeaders[0]) : null;
   const complete = players.length >= 2 && players.every(player => player.finished);
   return {
     players,
     winner,
+    currentLeader,
+    currentLeaders: copy(currentLeaders),
+    currentDraw: currentLeaders.length > 1,
     draw: leaders.length > 1,
     leaders: copy(leaders),
     complete,
@@ -630,7 +645,8 @@ async function routeApi(request, response, url) {
   const pathname = url.pathname;
   if (pathname === '/api/info' && request.method === 'GET') {
     return sendJson(response, 200, {
-      ok: true, service: 'candy-bloom-render', version: 1,
+      ok: true, service: 'candy-bloom-render', version: 2,
+      endless: true, levelCheckpoint: 600,
       active: [...matches.values()].some(match => match.active)
     });
   }
