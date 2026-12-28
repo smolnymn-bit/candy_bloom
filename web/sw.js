@@ -1,5 +1,5 @@
 /* Candy Bloom Online app shell. API traffic is never cached. */
-const CACHE_NAME = 'candy-bloom-render-shell-v20';
+const CACHE_NAME = 'candy-bloom-render-shell-v21';
 const APP_SHELL = [
   './', './index.html', './manifest.webmanifest', './sw.js',
   './src/styles.css', './src/online.css', './src/engine.js', './src/art.js',

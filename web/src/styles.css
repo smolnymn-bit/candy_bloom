@@ -355,3 +355,64 @@ html[data-theme="light"] .modal-header p{
   margin-top:5px!important;
   line-height:1.6!important;
 }
+
+/* Combined objectives stay readable and wrap without clipping. */
+.target-card.combined{
+  height:auto;
+  min-height:77px;
+  min-width:0;
+  justify-content:flex-start;
+}
+.target-card.combined .hud-label,
+.target-card.combined .target-objectives,
+.target-card.combined .target-track{flex:0 0 auto}
+.target-card.combined .target-objectives{
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:center;
+  align-items:center;
+  gap:4px;
+  width:100%;
+  min-width:0;
+  margin-top:5px;
+}
+.target-card.combined .target-objective{
+  flex:0 1 auto;
+  max-width:100%;
+  min-height:24px;
+  padding:4px 6px;
+  gap:4px;
+  border-radius:9px;
+  font-size:0.625rem;
+  line-height:1.1;
+}
+.target-card.combined .target-objective b{font-size:0.75rem;line-height:1}
+.target-card.combined .target-objective-icon,
+.target-card.combined .target-objective-icon .candy-art,
+.target-card.combined .target-objective-icon .icon{
+  width:18px;
+  height:18px;
+  flex:0 0 18px;
+}
+.target-card.combined .target-objective>.icon{width:12px;height:12px;flex:0 0 12px}
+.target-card.combined .target-track{margin-top:6px}
+@media(max-width:760px){
+  .target-card.combined{min-height:70px}
+  .target-card.combined .target-objectives{gap:3px;margin-top:4px}
+  .target-card.combined .target-objective{min-height:22px;padding:3px 5px;gap:3px;font-size:0.5625rem}
+  .target-card.combined .target-objective b{font-size:0.6875rem}
+  .target-card.combined .target-objective-icon,
+  .target-card.combined .target-objective-icon .candy-art,
+  .target-card.combined .target-objective-icon .icon{width:16px;height:16px;flex-basis:16px}
+  .target-card.combined .target-objective>.icon{width:11px;height:11px;flex-basis:11px}
+  .target-card.combined .target-track{margin-top:4px}
+}
+@media(max-height:620px) and (min-width:600px){
+  .target-card.combined{min-height:65px}
+  .target-card.combined .target-objective{min-height:20px;padding:2px 4px;gap:3px;font-size:0.5625rem}
+  .target-card.combined .target-objective b{font-size:0.6875rem}
+  .target-card.combined .target-objective-icon,
+  .target-card.combined .target-objective-icon .candy-art,
+  .target-card.combined .target-objective-icon .icon{width:16px;height:16px;flex-basis:16px}
+  .target-card.combined .target-objective>.icon{width:11px;height:11px;flex-basis:11px}
+}
