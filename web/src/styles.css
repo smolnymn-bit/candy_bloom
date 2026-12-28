@@ -305,7 +305,7 @@ html[data-theme="dark"] .font-size-scale{color:#e2d0ef}
 .star-meter i{display:none}
 
 /* Fifty-percent transparent backgrounds in both themes. No descendant opacity is changed. */
-.navigation,.panel,.hud-card,.modal,.settings-list,.tip-panel,.online-rating,.online-opponent{
+.navigation,.panel,.hud-card,.modal,.tip-panel,.online-rating,.online-opponent{
   background:rgba(255,255,255,.5)!important;
   border-color:rgba(255,255,255,.35)!important;
 }
@@ -313,7 +313,6 @@ html[data-theme="dark"] .navigation,
 html[data-theme="dark"] .panel,
 html[data-theme="dark"] .hud-card,
 html[data-theme="dark"] .modal,
-html[data-theme="dark"] .settings-list,
 html[data-theme="dark"] .tip-panel,
 html[data-theme="dark"] .online-rating,
 html[data-theme="dark"] .online-opponent{
@@ -326,7 +325,7 @@ html[data-theme="dark"]:not(.native-android) .topbar{background:rgba(35,23,48,.5
 html[data-theme="dark"] .modal-backdrop{background:rgba(20,14,35,.5)!important}
 
 /* Blur belongs to glass containers, never to text, icons or game pieces. */
-.navigation,.panel,.hud-card,.modal,.settings-list,.tip-panel,.online-rating,.online-opponent,.modal-backdrop{
+.navigation,.panel,.hud-card,.modal,.tip-panel,.online-rating,.online-opponent,.modal-backdrop{
   backdrop-filter:blur(12px)!important;
   -webkit-backdrop-filter:blur(12px)!important;
 }
@@ -343,3 +342,16 @@ html[data-theme="dark"] .setting-row{background:#45304f}
 html[data-theme="dark"] .music-track-menu{background:#45304f}
 .music-track-trigger{background:#faf5ff}
 html[data-theme="dark"] .music-track-trigger{background:#38273f}
+
+/* Settings list overrides must follow the glass rules: transparent gaps, crisp rows. */
+.settings-list.modal-list{
+  background:#ffffff00!important;
+  backdrop-filter:none!important;
+  -webkit-backdrop-filter:none!important;
+}
+html[data-theme="light"] .modal-header p{
+  font-size:0.75rem!important;
+  color:#8947cb!important;
+  margin-top:5px!important;
+  line-height:1.6!important;
+}

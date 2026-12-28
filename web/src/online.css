@@ -10,3 +10,12 @@ html[data-theme="dark"] .online-rating small,html[data-theme="dark"] .online-rat
 html[data-theme="dark"] .online-name-input{background:#38273f;border-color:#65486f;color:#f4e9ff}
 html[data-theme="dark"] .online-url,html[data-theme="dark"] .online-empty{color:#e2d0ef}
 html[data-theme="dark"] .online-result{background:#51365f;color:#f0dcf9}
+
+/* Final settings layout: centered, wrapping network actions on every viewport. */
+.online-setting-actions{
+  display:flex!important;
+  align-items:center!important;
+  gap:8px!important;
+  flex-wrap:wrap!important;
+  justify-content:center!important;
+}
