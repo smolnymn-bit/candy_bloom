@@ -262,11 +262,3 @@ html[data-theme="dark"] .vortex-text{background:rgba(30,20,50,.9)}
 @media(max-height:620px) and (min-width:600px){.board-vortex{inset:8px}.vortex-text{font-size:11px;padding:6px 9px}}
 .reduce-motion .vortex-visual,.reduce-motion .vortex-visual:after,.reduce-motion .board.is-shuffling .cell.vortex-cell .candy-art{animation:none!important}
 @media(prefers-reduced-motion:reduce){.board-vortex .vortex-visual,.board-vortex .vortex-visual:after,.board.is-shuffling .cell.vortex-cell .candy-art{animation:none!important}}
-
-/* Generated Candy Bloom logo artwork — shared by Offline, Online and Render. */
-.brand-logo{display:block;width:156px;height:85px;object-fit:contain;border-radius:12px;filter:drop-shadow(0 4px 5px #a45bc43b)}
-@media(max-width:1030px){.brand-logo{width:138px;height:75px}}
-@media(max-width:760px){.brand-logo{width:108px;height:59px}}
-@media(max-width:480px){.brand-logo{width:92px;height:50px}}
-@media(max-width:350px){.brand-logo{width:78px;height:43px}}
-@media(max-height:620px) and (min-width:600px){.brand-logo{width:120px;height:66px}}
