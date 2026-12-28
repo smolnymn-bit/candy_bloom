@@ -516,49 +516,42 @@
       for(const k of adjacentIce)if(Number(game.frozen[k])>0)damageIce(k);
     }
     const drops=[];
-    // Levels 1–60 use the original gravity and drop metadata. In particular,
-    // unchanged candies must not receive a falling animation after a match.
-    const gravityBarriers=!!game&&(
-      frozenHits.length>0||
-      Object.values(game.crates||{}).some(value=>Number(value)>0)||
-      Object.values(game.frozen||{}).some(value=>Number(value)>0)||
-      Object.values(game.dynamite||{}).some(value=>Number(value)>0)
-    );
-    if (!gravityBarriers) {
-      for(let c=0;c<SIZE;c++) {
-        let write=SIZE-1;
-        for(let r=SIZE-1;r>=0;r--) if(copy[r][c]) {if(r!==write) {copy[write][c]=copy[r][c];copy[r][c]=null;drops.push({r:write,c,distance:write-r});}write--;}
-        for(let r=write;r>=0;r--) {copy[r][c]=refillCandy(rng,spawnLevel,spawnOptions,copy,r,c);drops.push({r,c,distance:write+1});}
-      }
-      return {board:copy,removed,drops,brokenFrozen,brokenCrates,frozenHits,defusedDynamite};
-    }
-    // Gravity is segmented by crates and by candies that are still frozen.
-    // Each playable segment is refilled at its top, keeping heavily crated
-    // boards playable instead of leaving an unrecoverable empty column.
+    // Obstacle cells stay anchored, but they do not split a column into
+    // independently refilled segments. Ordinary candies fall past ice,
+    // crates and fuses into the lowest available cells, preserving their
+    // order. Only cells left after that movement receive a new candy.
     const frozenCells=new Set(frozenHits.map(p=>key(p.r,p.c)));
     for(let c=0;c<SIZE;c++) {
-      let start=0;
-      for(let r=0;r<=SIZE;r++) {
-        const barrier=r===SIZE||isCrate(game,r,c)||isFrozen(game,r,c)||isDynamite(game,r,c)||frozenCells.has(key(r,c));
-        if(!barrier) continue;
-        const end=r-1;
-        if(end>=start) {
-          const cells=[];
-          for(let y=end;y>=start;y--) if(copy[y][c]) cells.push({piece:copy[y][c],from:y});
-          for(let y=start;y<=end;y++) copy[y][c]=null;
-          let write=end;
-          for(const {piece,from} of cells) {
-            copy[write][c]=piece;
-            // Only a real move is a drop; stationary candies stay still.
-            if(write!==from) drops.push({r:write,c,distance:write-from});
-            write--;
-          }
-          for(let y=write;y>=start;y--) {
-            copy[y][c]=refillCandy(rng,spawnLevel,spawnOptions,copy,y,c);
-            drops.push({r:y,c,distance:end-y+1});
-          }
-        }
-        start=r+1;
+      const fixedRows=new Set();
+      for(let r=0;r<SIZE;r++) {
+        const k=key(r,c);
+        if(isCrate(game,r,c)||isFrozen(game,r,c)||isDynamite(game,r,c)||frozenCells.has(k))fixedRows.add(r);
+      }
+
+      // Destinations and sources are both listed bottom-to-top. Fixed rows
+      // are skipped as destinations, allowing candies to pass over them.
+      // With no fixed rows this is the original gravity and drop metadata.
+      const destinations=[],cells=[];
+      for(let r=SIZE-1;r>=0;r--) {
+        if(fixedRows.has(r))continue;
+        destinations.push(r);
+        if(copy[r][c])cells.push({piece:copy[r][c],from:r});
+      }
+      for(const r of destinations)copy[r][c]=null;
+      let write=0;
+      for(const {piece,from} of cells) {
+        const r=destinations[write++];
+        copy[r][c]=piece;
+        if(r!==from)drops.push({r,c,distance:r-from});
+      }
+      // The unused destinations are the highest playable cells. New candies
+      // are stacked above the board and fall through any fixed rows on the
+      // way, rather than appearing independently below an obstacle.
+      const empty=destinations.slice(write);
+      for(let i=0;i<empty.length;i++) {
+        const r=empty[i];
+        copy[r][c]=refillCandy(rng,spawnLevel,spawnOptions,copy,r,c);
+        drops.push({r,c,distance:r+i+1});
       }
     }
     return {board:copy,removed,drops,brokenFrozen,brokenCrates,frozenHits,defusedDynamite};
