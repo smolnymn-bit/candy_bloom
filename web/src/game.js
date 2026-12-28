@@ -172,6 +172,7 @@ function renderBoard(opts={}){
   const drops=new Map((opts.drops||[]).map(p=>[E.key(p.r,p.c),p.distance]));
   const activating=new Map((opts.activations||[]).map(a=>[E.key(a.r,a.c),a]));
   const swapping=opts.swapping||[],swapKeys=new Set(swapping.map(p=>E.key(p.r,p.c)));
+  const swapOriginKey=swapping.length?E.key(swapping[0].r,swapping[0].c):null;
   const invalidKeys=new Set((opts.invalid||[]).map(p=>E.key(p.r,p.c)));
   const hintedKeys=new Set(hinted.map(p=>E.key(p.r,p.c)));
   const selectedKey=selected?E.key(selected.r,selected.c):null;
@@ -245,6 +246,8 @@ function renderBoard(opts={}){
     // A drop is animated only when the piece at this cell really changed.
     if(drops.has(k)&&identityChanged)desiredMotion.add('falling');
     if(swapKeys.has(k))desiredMotion.add('swapping');
+    el.classList.toggle('swap-origin',k===swapOriginKey);
+    el.classList.toggle('swap-target',swapKeys.has(k)&&k!==swapOriginKey);
     if(invalidKeys.has(k))desiredMotion.add('invalid');
     for(const cls of motionClasses){
       if(desiredMotion.has(cls)){
@@ -275,6 +278,7 @@ function renderBoard(opts={}){
   }
   for(const el of oldCells)if(!used.has(el))el.remove();
   board.classList.toggle('auto-complete',!!opts.auto);
+  board.classList.toggle('is-swapping',swapping.length>0);
   board.setAttribute('aria-busy',busy?'true':'false');
 }
 function targetValue(){const objectives=E.objectiveProgress(level(),state.game),primary=objectives[0];return primary?primary.value:0;}

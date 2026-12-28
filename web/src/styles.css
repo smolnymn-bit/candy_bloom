@@ -26,7 +26,10 @@
 .theme-choice{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;min-height:62px;padding:8px 4px;border:1px solid #eadcf5;border-radius:14px;background:#f8f1fc;color:#9a78b2;font-size:10px;font-weight:900;transition:background .2s,box-shadow .2s,transform .2s}
 .theme-choice .icon{width:22px;height:22px}.theme-choice:hover{transform:translateY(-2px);background:#f1e4fb}.theme-choice.active{background:linear-gradient(145deg,#e8d5ff,#d5b5f7);border-color:#b98be9;color:#7542ca;box-shadow:0 3px 0 #c5a0e8}
 .volume-row input{width:105px;accent-color:#a36be2;cursor:pointer}
-.board.is-dragging .cell.drag-origin,.board.is-dragging .cell.drag-target{z-index:6}
+/* Moving candies stay above cell backgrounds; the dragged origin stays on top. */
+.board.is-dragging .cell,.board.is-swapping .cell,.board.is-dragging .cell.drag-origin,.board.is-dragging .cell.drag-target,.board.is-swapping .cell.swap-origin,.board.is-swapping .cell.swap-target{isolation:auto;z-index:auto}
+.board.is-dragging .cell.drag-origin .candy-art.drag-candy,.board.is-swapping .cell.swap-origin .candy-art{position:relative;z-index:20}
+.board.is-dragging .cell.drag-target .candy-art.drag-candy,.board.is-swapping .cell.swap-target .candy-art{position:relative;z-index:10}
 .board.is-dragging .candy-art.drag-candy{transition:none!important;will-change:transform;filter:drop-shadow(0 5px 5px rgba(80,35,120,.25))}
 .board.is-dragging .cell.drag-origin{background:#ffe5b6}.board.is-dragging .cell.drag-target{background:#e5d2ff}
 @media(max-width:760px){
