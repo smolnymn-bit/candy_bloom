@@ -1,6 +1,6 @@
 {
   "name": "candy-bloom-render",
-  "version": "2.0.0",
+  "version": "2.1",
   "private": true,
   "description": "Candy Bloom Render — бесконечные уровни, PWA и онлайн-соревнования",
   "main": "server.js",

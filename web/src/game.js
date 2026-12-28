@@ -18,7 +18,7 @@ const freshDaily=()=>Q.freshDaily();
 const BOOSTER_INFO={
   hammer:{name:'Молоток',description:'Убрать одну конфету',price:60},
   shuffle:{name:'Перемешать',description:'Новое поле без потери хода',price:45},
-  rainbow:{name:'Радуга',description:'Убрать все конфеты одного цвета',price:120},
+  rainbow:{name:'Радуга',description:'Убрать цвет; на радуге — всё поле',price:120},
   blast:{name:'Супер-взрыв',description:'Очистить область 3×3',price:150},
   storm:{name:'Супер-радуга',description:'Убрать цвет и все специальные конфеты',price:220},
   superMoves:{name:'Супер-ходы',description:'Добавить 5 ходов',price:100}
@@ -29,13 +29,13 @@ const MUSIC_TRACKS={
   moon:{name:'Лунная карамель',description:'Спокойная ночная мелодия'},
   pop:{name:'Фруктовый поп',description:'Бодрый ритмичный вариант'}
 };
-const defaultState=()=>({version:1,coins:120,lives:5,lastLifeAt:Date.now(),inventory:{hammer:3,shuffle:2,rainbow:1,blast:1,storm:1,superMoves:1},unlocked:1,completed:{},stats:{matches:0,candies:0,combos:0,boosters:0,specials:0,wins:0,perfect:0,score:0},achievements:{},daily:freshDaily(),weekly:Q.freshWeekly(),path:Q.freshPath(),challenges:Q.freshChallenges(),wheel:Q.freshWheel(),levelQuests:{},giftDate:null,settings:{sound:true,music:false,musicTrack:'bloom',musicVolume:.55,haptics:true,hapticDuration:45,hapticStrength:60,motion:!matchMedia('(prefers-reduced-motion: reduce)').matches,theme:'light'},game:E.newGame(E.LEVELS[0])});
+const defaultState=()=>({version:2,coins:120,lives:5,lastLifeAt:Date.now(),inventory:{hammer:3,shuffle:2,rainbow:1,blast:1,storm:1,superMoves:1},unlocked:1,completed:{},levelAttempts:{},stats:{matches:0,candies:0,combos:0,boosters:0,specials:0,wins:0,perfect:0,score:0},achievements:{},daily:freshDaily(),weekly:Q.freshWeekly(),path:Q.freshPath(),challenges:Q.freshChallenges(),wheel:Q.freshWheel(),levelQuests:{},giftDate:null,settings:{sound:true,music:false,musicTrack:'bloom',musicVolume:.55,haptics:true,hapticDuration:45,hapticStrength:60,motion:!matchMedia('(prefers-reduced-motion: reduce)').matches,theme:'light'},game:E.newGame(E.LEVELS[0])});
 let state=load(),selected=null,activeBooster=null,busy=false,hinted=[],focus={r:0,c:0},modalType=null,lastFocus=null,toastTimer,hintTimer,musicTimer,audioContext=null,fullscreen=false,uiGeneration=0,networkActive=false,confettiTimer,hapticPreviewTimer,wheelAutoTimer=null,musicMenuOpen=false,wheelRotation=0,wheelSpinning=false,wheelAnimationFrame=0,wheelSpinGeneration=0;
 let pointerStart=null,suppressClick=false,dragState=null;
 function load(){
   try{
     const s=JSON.parse(localStorage.getItem(KEY));
-    if(s&&s.version===1&&s.game&&s.game.board?.length===8&&s.game.board.every(r=>r.length===8&&r.every(c=>!c||(E.TYPES.includes(c.type)||c.type==='rainbow')))&&Number.isSafeInteger(Number(s.game.level))&&Number(s.game.level)>=1){
+    if(s&&s.version===2&&s.game&&s.game.board?.length===8&&s.game.board.every(r=>r.length===8&&r.every(c=>!c||(E.TYPES.includes(c.type)||c.type==='rainbow')))&&Number.isSafeInteger(Number(s.game.level))&&Number(s.game.level)>=1){
       const d=defaultState(),now=new Date();
       const daily=Q.normalizeDaily(s.daily,now),weekly=Q.normalizeWeekly(s.weekly,now),path=Q.normalizePath(s.path);
       const completed={...(s.completed&&typeof s.completed==='object'?s.completed:{})};
@@ -48,12 +48,22 @@ function load(){
       const settings={...d.settings,...s.settings,theme,musicTrack};
       settings.hapticDuration=Math.max(30,Math.min(500,Number(settings.hapticDuration)||45));
       settings.hapticStrength=Math.max(10,Math.min(100,Number(settings.hapticStrength)||60));
-      return {...d,...s,lives:Math.max(0,Math.min(Q.MAX_LIVES,Math.floor(Number(s.lives==null?d.lives:s.lives)||0))),completed,unlocked,inventory:{...d.inventory,...s.inventory},stats:{...d.stats,...s.stats},settings,daily:s.daily&&typeof s.daily==='object'?s.daily:d.daily,weekly:s.weekly&&typeof s.weekly==='object'?s.weekly:d.weekly,path,challenges:Q.normalizeChallenges(s.challenges),wheel:Q.normalizeWheel(s.wheel),levelQuests:s.levelQuests&&typeof s.levelQuests==='object'?s.levelQuests:{},game:{...d.game,...s.game,collected:{...d.game.collected,...s.game.collected},frozen:{...d.game.frozen,...(s.game.frozen||{})},crates:{...d.game.crates,...(s.game.crates||{})},dynamite:{...d.game.dynamite,...(s.game.dynamite||{})}}};
+      const savedRecipe=typeof s.game.recipe==='string'?s.game.recipe:null,savedLevel=E.levelFor(Number(s.game.level));
+      // Recipe metadata lets a save made before the opening-level rotation be
+      // migrated once, without discarding stars, unlocks or network progress.
+      const legacyRecipeChange=savedRecipe==null&&Number(s.game.level)>=3&&Number(s.game.level)<=31;
+      let game={...d.game,...s.game,collected:{...d.game.collected,...s.game.collected},frozen:{...d.game.frozen,...(s.game.frozen||{})},crates:{...d.game.crates,...(s.game.crates||{})},dynamite:{...d.game.dynamite,...(s.game.dynamite||{})}};
+      if(savedLevel&&((savedRecipe&&savedRecipe!==savedLevel.recipe)||legacyRecipeChange)){
+        const id=game.level,attempts=Math.max(0,Math.floor(Number(s.levelAttempts?.[id])||0)),network=game.network;
+        game=E.newGame(savedLevel,2026+id+attempts*1009,{attempt:attempts,failures:attempts});
+        if(network)game.network=network;
+      }else if(!savedRecipe&&savedLevel)game.recipe=savedLevel.recipe;
+      return {...d,...s,lives:Math.max(0,Math.min(Q.MAX_LIVES,Math.floor(Number(s.lives==null?d.lives:s.lives)||0))),completed,unlocked,inventory:{...d.inventory,...s.inventory},stats:{...d.stats,...s.stats},settings,daily:s.daily&&typeof s.daily==='object'?s.daily:d.daily,weekly:s.weekly&&typeof s.weekly==='object'?s.weekly:d.weekly,path,challenges:Q.normalizeChallenges(s.challenges),wheel:Q.normalizeWheel(s.wheel),levelQuests:s.levelQuests&&typeof s.levelQuests==='object'?s.levelQuests:{},levelAttempts:s.levelAttempts&&typeof s.levelAttempts==='object'?s.levelAttempts:{},game};
     }
   }catch{}
   return defaultState();
 }
-function save(){try{localStorage.setItem(KEY,JSON.stringify(state));}catch{}}
+function save(){state.version=2;try{localStorage.setItem(KEY,JSON.stringify(state));}catch{}}
 function resetDaily(){const now=new Date(),daily=Q.normalizeDaily(state.daily,now),weekly=Q.normalizeWeekly(state.weekly,now);const dailyChanged=daily.date!==state.daily?.date,weeklyChanged=weekly.week!==state.weekly?.week;state.daily=daily;state.weekly=weekly;state.path=Q.normalizePath(state.path);state.challenges=Q.normalizeChallenges(state.challenges);state.wheel=Q.normalizeWheel(state.wheel);if(dailyChanged||weeklyChanged)save();if(dailyChanged)scheduleWheelAutoOpen('daily',500);}
 function lifeTick(){if(state.lives<5){const elapsed=Date.now()-state.lastLifeAt;const add=Math.floor(elapsed/600000);if(add>0){state.lives=Math.min(5,state.lives+add);state.lastLifeAt=Date.now();save();renderHeader();}}}
 function icon(name){return A.icon(name);}
@@ -183,7 +193,7 @@ function renderBoard(opts={}){
     }
     used.add(el);
     const piece=state.game.board[r][c],frozen=Number(state.game.frozen?.[k])>0;
-    const crate=Number(state.game.crates?.[k])>0,dynamite=Number(state.game.dynamite?.[k])||0;
+    const crateLayers=Number(state.game.crates?.[k])||0,crate=crateLayers>0,dynamite=Number(state.game.dynamite?.[k])||0;
     const nextType=piece?.type||'',nextSpecial=piece?.special||'',nextId=piece?.id==null?'':String(piece.id);
     const previousId=el.dataset.pieceId||'',previousType=el.dataset.candy||'',previousSpecial=el.dataset.special||'';
     const identityChanged=el.dataset.rendered!=='true'||previousId!==nextId||previousType!==nextType||previousSpecial!==nextSpecial;
@@ -210,8 +220,8 @@ function renderBoard(opts={}){
     let crateBlock=$('.crate-block',el);
     if(crate){
       if(!crateBlock){crateBlock=document.createElement('span');crateBlock.className='crate-block';crateBlock.setAttribute('aria-hidden','true');el.append(crateBlock);}
-      const crateLabel=`▦<small>${crate}</small>`;
-      if(crateBlock.dataset.layers!==String(crate)){crateBlock.innerHTML=crateLabel;crateBlock.dataset.layers=String(crate);}
+      const crateLabel=`▦<small>${crateLayers}</small>`;
+      if(crateBlock.dataset.layers!==String(crateLayers)){crateBlock.innerHTML=crateLabel;crateBlock.dataset.layers=String(crateLayers);}
     }else if(crateBlock)crateBlock.remove();
     let frozenOverlay=$('.frozen-overlay',el);
     if(frozen&&!frozenOverlay)el.insertAdjacentHTML('beforeend','<span class="frozen-overlay" aria-hidden="true">❄</span>');
@@ -227,7 +237,7 @@ function renderBoard(opts={}){
     el.disabled=(crate||!!dynamite)&&!targetObstacle;
     el.classList.toggle('frozen',frozen);el.classList.toggle('crate',crate);el.classList.toggle('dynamite',!!dynamite);
     el.classList.toggle('jelly',!!state.game.jelly?.[k]);el.classList.toggle('selected',selectedKey===k);el.classList.toggle('hinted',hintedKeys.has(k));
-    setAttr(el,'aria-label',`Строка ${r+1}, столбец ${c+1}: ${E.NAMES[piece?.type]||'пусто'} конфета${piece?.special?', бонус':''}${frozen?', заморожено':''}${crate?`, ящик ${crate} слоя`:''}${dynamite?`, динамит: ${dynamite} хода до взрыва; совпадение на клетке обезвредит`:''}`);
+    setAttr(el,'aria-label',`Строка ${r+1}, столбец ${c+1}: ${E.NAMES[piece?.type]||'пусто'} конфета${piece?.special?', бонус':''}${frozen?', заморожено':''}${crate?`, ящик ${crateLayers} слоя`:''}${dynamite?`, динамит: ${dynamite} хода до взрыва; совпадение на клетке обезвредит`:''}`);
     setAttr(el,'aria-selected',selectedKey===k?'true':'false');el.tabIndex=focus.r===r&&focus.c===c?0:-1;
     const desiredMotion=new Set();
     if(clearing.has(k))desiredMotion.add('clearing');
@@ -267,8 +277,43 @@ function renderBoard(opts={}){
   board.classList.toggle('auto-complete',!!opts.auto);
   board.setAttribute('aria-busy',busy?'true':'false');
 }
-function targetValue(){const l=level();return l.kind==='score'?state.game.score:l.kind==='jelly'?l.target-Object.keys(state.game.jelly||{}).length:(state.game.collected[l.targetType]||0);}
-function renderHUD(){const l=level(),w=world(),v=targetValue();$('#levelKicker').textContent=`УРОВЕНЬ ${l.id}`;$('#levelWorld').textContent=w.name.toUpperCase();$('#levelTitle').textContent=l.name;$('#movesCount').textContent=state.game.moves;$('#movesCount').style.color=state.game.moves<=5?'#ed5b96':'';$('#targetCount').innerHTML=`${format(v)} <small>/ ${format(l.target)}</small>`;$('#targetProgress').style.width=Math.min(100,v/l.target*100)+'%';$('#targetCandy').innerHTML=l.kind==='score'?icon('star'):l.kind==='jelly'?icon('sparkles'):candy(l.targetType);$('#targetCandy').setAttribute('title',l.kind==='score'?'Набери очки':l.kind==='jelly'?'Очисти желе':`Собери ${l.target} ${E.NAMES[l.targetType]} конфет`);$('#scoreCount').textContent=format(state.game.score);const stars=E.stars(l,state.game.score);$$('#starMeter span').forEach((el,i)=>el.classList.toggle('earned',i<stars));$('#boardHint').textContent=activeBooster==='hammer'?'Выбери конфету — молоток уберёт её':activeBooster==='rainbow'?'Выбери цвет — радуга уберёт все конфеты этого цвета':activeBooster==='blast'?'Выбери центр — супер-взрыв очистит область 3×3':activeBooster==='storm'?'Выбери цвет — супер-радуга уберёт цвет и специальные':state.game.status==='won'?'Уровень пройден! Выбери «Ещё раз» или продолжение.':state.game.status==='lost'?'Ходы закончились. Выбери «Ещё раз» или добавь ходы.':l.mechanics&&(l.mechanics.frozen||l.mechanics.crates||l.mechanics.dynamite)?'Лёд снимай ударом; ящик — двумя ударами рядом; динамит обезвреживай совпадением':'Меняй соседние конфеты. Собери 3 в ряд!';}
+function targetValue(){const objectives=E.objectiveProgress(level(),state.game),primary=objectives[0];return primary?primary.value:0;}
+function objectiveArt(objective){
+  if(objective.type==='collect')return candy(objective.targetType);
+  if(objective.type==='score')return icon('star');
+  if(objective.type==='frozen')return '<span class="objective-symbol ice">❄</span>';
+  if(objective.type==='crates')return '<span class="objective-symbol crate">▦</span>';
+  if(objective.type==='dynamite')return '<span class="objective-symbol dynamite">✹</span>';
+  return candy('rainbow');
+}
+function objectiveLabel(objective){
+  if(objective.type==='collect')return `Собери ${E.NAMES[objective.targetType]} конфеты`;
+  if(objective.type==='score')return 'Набери очки';
+  if(objective.type==='frozen')return 'Очисти лёд';
+  if(objective.type==='crates')return 'Сломай ящики';
+  if(objective.type==='dynamite')return 'Обезвреди динамит';
+  return 'Используй супер-конфеты';
+}
+function renderHUD(){
+  const l=level(),w=world(),objectives=E.objectiveProgress(l,state.game),primary=objectives[0]||{type:'score',value:state.game.score,target:l.target||1,done:false};
+  const complete=objectives.filter(objective=>objective.done).length,total=objectives.length;
+  const overall=total?objectives.reduce((sum,objective)=>sum+Math.min(1,objective.value/Math.max(1,objective.target)),0)/total:0;
+  $('#levelKicker').textContent=`УРОВЕНЬ ${l.id}`;$('#levelWorld').textContent=w.name.toUpperCase();$('#levelTitle').textContent=l.name;
+  $('#movesCount').textContent=state.game.moves;$('#movesCount').style.color=state.game.moves<=5?'#ed5b96':'';
+  $('#targetCount').innerHTML=total>1?`${complete} <small>/ ${total} цели</small>`:`${format(primary.value)} <small>/ ${format(primary.target)}</small>`;
+  $('#targetProgress').style.width=Math.min(100,overall*100)+'%';
+  $('#targetCandy').innerHTML=total>1?icon('flag'):objectiveArt(primary);
+  $('#targetCandy').setAttribute('title',total>1?'Все цели обязательны для победы':objectiveLabel(primary));
+  const targetCard=$('.target-card');if(targetCard)targetCard.classList.toggle('combined',total>1);
+  const objectivesElement=$('#targetObjectives');
+  if(objectivesElement){
+    objectivesElement.hidden=total<=1;
+    objectivesElement.innerHTML=total>1?objectives.map(objective=>`<span class="target-objective ${objective.done?'done':''}" title="${objectiveLabel(objective)}: ${format(objective.value)}/${format(objective.target)}"><span class="target-objective-icon">${objectiveArt(objective)}</span><b>${format(Math.min(objective.value,objective.target))}/${format(objective.target)}</b>${objective.done?icon('check'):''}</span>`).join(''):'';
+  }
+  $('#scoreCount').textContent=format(state.game.score);const stars=E.stars(l,state.game.score);$$('#starMeter span').forEach((el,i)=>el.classList.toggle('earned',i<stars));
+  const mercy=state.game.spawnProfile?.mercy;
+  $('#boardHint').textContent=activeBooster==='hammer'?'Выбери конфету — молоток уберёт её':activeBooster==='rainbow'?'Выбери цвет — радуга уберёт все конфеты этого цвета':activeBooster==='blast'?'Выбери центр — супер-взрыв очистит область 3×3':activeBooster==='storm'?'Выбери цвет — супер-радуга уберёт цвет и специальные':state.game.status==='won'?'Уровень пройден! Выбери «Ещё раз» или продолжение.':state.game.status==='lost'?'Ходы закончились. Выбери «Ещё раз» или добавь ходы.':mercy?'Четвёртая попытка: полезные спавны и супер-конфеты усилены':l.mechanics&&(l.mechanics.frozen||l.mechanics.crates||l.mechanics.dynamite)?'Лёд снимай ударом; ящик — двумя ударами рядом; динамит обезвреживай совпадением':'Меняй соседние конфеты. Собери 3 в ряд!';
+}
 function renderHeader(){window.CandyAudio?.setSound(state.settings.sound);$('#livesCount').textContent=state.lives;$('#coinsCount').textContent=format(state.coins);$('#soundButton').innerHTML=icon(state.settings.sound?'sound':'mute');$('#soundButton').setAttribute('aria-label',state.settings.sound?'Выключить звуки':'Включить звуки');$('#fullscreenButton').innerHTML=icon(fullscreen?'window':'fullscreen');$('#fullscreenButton').setAttribute('aria-label',fullscreen?'Оконный режим':'Полный экран');$('#fullscreenButton').title=fullscreen?'Оконный режим':'Полный экран';}
 const QUESTS=Q.DAILY,WEEKLY_QUESTS=Q.WEEKLY,PATH_QUESTS=Q.PATH,CHALLENGE_QUESTS=Q.CHALLENGES;
 const ACHIEVEMENTS=[{id:'first',title:'Первый шаг',description:'Пройди первый уровень',target:1,value:()=>state.stats.wins},{id:'combo',title:'Сладкий комбо',description:'Сделай 10 комбо',target:10,value:()=>state.stats.combos},{id:'collector',title:'Коллекционер',description:'Собери 100 конфет',target:100,value:()=>state.stats.candies},{id:'perfect',title:'Безупречно',description:'Получи 3 звезды на уровне',target:1,value:()=>state.stats.perfect},{id:'explorer',title:'Исследователь',description:'Пройди 10 уровней',target:10,value:()=>Object.keys(state.completed).length},{id:'booster',title:'Мастер бонусов',description:'Используй 5 бонусов',target:5,value:()=>state.stats.boosters}];
@@ -301,10 +346,88 @@ function refreshQuestAfterClaim(category,id){
 function questSection(title,subtitle,quests,category){return `<section class="quest-section ${category}-quests"><div class="quest-section-title"><h3>${title}</h3><small>${subtitle}</small></div><div class="modal-list">${quests.map(q=>questRow(q,true,category)).join('')}</div></section>`;}
 function renderSidebars(){const w=world(),done=Object.keys(state.completed).filter(k=>Math.floor((Number(k)-1)/10)+1===w.id).length;$('#worldName').textContent=w.name;$('#worldDescription').textContent=w.description;$('#worldNumber').textContent=w.id;$('#worldProgress').textContent=done;$('#worldProgressBar').style.width=done/10*100+'%';$('#worldList').innerHTML=[...E.WORLDS,...(w.id>6?[w]:[])].map(x=>`<button class="world-item ${x.id===w.id?'active':x.id>Math.ceil(state.unlocked/10)?'locked':''}" data-action="map" data-world="${x.id}"><span class="world-item-icon">${icon(x.icon)}</span><span class="world-item-copy"><strong>${x.name}</strong><small>Уровни ${x.range}</small></span>${icon(x.id>Math.ceil(state.unlocked/10)?'lock':'chevron')}</button>`).join('');$('#questPreview').innerHTML=QUESTS.map(q=>questRow(q)).join('');$('#achievementCount').textContent=`${Object.keys(state.achievements).length}/6`;$('#achievementPreview').innerHTML=ACHIEVEMENTS.slice(0,3).map(a=>`<button class="achievement-item" data-action="achievements"><span class="badge ${state.achievements[a.id]?'':'locked'}">${A.badge(a.id)}</span><div class="badge-label">${a.title}</div></button>`).join('');const claimed=state.giftDate===today(),gift=$('#dailyGiftButton');gift.classList.toggle('claimed',claimed);gift.disabled=claimed;gift.innerHTML=icon(claimed?'check':'gift')+`<span>${claimed?'Подарок получен':'Забрать подарок'}</span>`;}
 function renderBoosters(){for(const id of BOOSTER_IDS){const count=$(`#${id}Count`);if(count)count.textContent=state.inventory[id]||0;const b=$(`[data-booster="${id}"]`);if(!b)continue;b.classList.toggle('active',activeBooster===id);b.setAttribute('aria-pressed',activeBooster===id?'true':'false');b.setAttribute('aria-label',`${BOOSTER_INFO[id].name}: ${BOOSTER_INFO[id].description}. В запасе: ${state.inventory[id]||0}`);}}
-function renderAll(){renderHeader();renderHUD();renderBoard();renderSidebars();renderBoosters();document.body.classList.toggle('reduce-motion',!state.settings.motion);}
+function renderAll(){if(!busy)clearVortex();renderHeader();renderHUD();renderBoard();renderSidebars();renderBoosters();document.body.classList.toggle('reduce-motion',!state.settings.motion);}
 function checkAchievements(){let unlocked=[];for(const a of ACHIEVEMENTS)if(!state.achievements[a.id]&&a.value()>=a.target){state.achievements[a.id]=true;unlocked.push(a);state.coins+=20;}if(unlocked.length)toast(`Достижение: ${unlocked[0].title}! +20 монет`,'trophy');}
 function resetHint(){clearTimeout(hintTimer);hinted=[];hintTimer=setTimeout(()=>{if(!busy&&!modalType&&state.game.status==='playing'&&!selected&&!activeBooster&&!pointerStart&&!dragState){const move=bestMove();if(move){hinted=move;renderBoard();}}},11000);}
-function bestMove(){const moves=E.findMoves(state.game.board,state.game);if(!moves.length)return null;if(state.game.level===1&&state.game.turn===0&&E.validSwap(state.game.board,{r:2,c:2},{r:3,c:2},state.game))return [{r:2,c:2},{r:3,c:2}];let best=moves[0],score=-1;for(const m of moves){const groups=E.findMatches(E.swap(state.game.board,m[0],m[1]));const s=groups.reduce((n,g)=>n+g.cells.length+(g.type===level().targetType?8:0)+(g.cells.length>=4?10:0),0);if(s>score){score=s;best=m;}}return best;}
+function ensureVortex(){
+  let overlay=$('#boardVortex');
+  if(overlay)return overlay;
+  const frame=$('.board-frame');if(!frame)return null;
+  overlay=document.createElement('div');overlay.id='boardVortex';overlay.className='board-vortex vortex-overlay';overlay.hidden=true;
+  overlay.setAttribute('role','status');overlay.setAttribute('aria-live','polite');overlay.setAttribute('aria-label','Перемешивание поля');
+  overlay.innerHTML='<span class="vortex-visual" aria-hidden="true"><i></i><i></i><i></i></span><span class="vortex-text">Перемешиваем поле…</span>';
+  frame.append(overlay);return overlay;
+}
+function clearVortex(generation=null){
+  const board=$('#board'),overlay=$('#boardVortex');if(!board)return;
+  // A stale async recovery must never clear the overlay of a newer game.
+  if(generation!=null&&overlay?.dataset.generation&&overlay.dataset.generation!==String(generation))return;
+  board.classList.remove('is-shuffling','vortex','vortex-reduced');delete board.dataset.shuffle;
+  board.setAttribute('aria-busy',busy?'true':'false');
+  if(overlay){overlay.hidden=true;overlay.classList.remove('is-active','reduced');overlay.dataset.generation='';}
+  for(const el of $$('.cell',board)){
+    el.classList.remove('vortex-cell');
+    for(const property of ['--vortex-x','--vortex-y','--vortex-delay'])el.style.removeProperty(property);
+  }
+}
+function vortexReducedMotion(){return !state.settings.motion||(typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches);}
+function showVortex(generation){
+  const board=$('#board'),overlay=ensureVortex();if(!board||!overlay)return null;
+  const reduced=vortexReducedMotion();
+  overlay.dataset.generation=String(generation);overlay.hidden=false;overlay.classList.add('is-active');overlay.classList.toggle('reduced',reduced);
+  board.classList.add('is-shuffling','vortex');board.classList.toggle('vortex-reduced',reduced);board.dataset.shuffle='vortex';board.setAttribute('aria-busy','true');
+  // Tangential offsets make the candies themselves travel around the centre,
+  // while the overlay supplies a high-contrast, screen-reader-visible status.
+  for(const el of $$('.cell',board)){
+    const r=Number(el.dataset.r),c=Number(el.dataset.c),dx=c-3.5,dy=r-3.5,length=Math.hypot(dx,dy)||1;
+    el.classList.add('vortex-cell');
+    el.style.setProperty('--vortex-x',`${(-dy/length*20+dx/length*7).toFixed(1)}px`);
+    el.style.setProperty('--vortex-y',`${(dx/length*20+dy/length*7).toFixed(1)}px`);
+    el.style.setProperty('--vortex-delay',`${Math.min(180,(r+c)*18)}ms`);
+  }
+  feedback('Перемешиваем поле…');sound('combo');haptic(80,65);
+  return {reduced};
+}
+async function recoverBoard(force=false,notify=false,generation=uiGeneration){
+  let shuffles=0;
+  const invalid=()=>E.findMatches(state.game.board).length>0||E.findMoves(state.game.board,state.game).length===0;
+  while((force||invalid())&&shuffles<8){
+    state.game.board=E.shuffle(state.game.board,Math.random,state.game);
+    shuffles++;force=false;
+  }
+  if(!shuffles||generation!==uiGeneration)return shuffles;
+  const animation=showVortex(generation);
+  if(!animation){renderBoard();if(notify&&!invalid())toast('Поле перемешалось — есть новые ходы!','shuffle');return shuffles;}
+  // Keep the old candies visible for the first half of the vortex, then commit
+  // the shuffled state underneath the same overlay. This is one shared path
+  // for automatic recovery and the shuffle booster, not a random rerender.
+  await wait(animation.reduced?60:360);
+  if(generation!==uiGeneration)return shuffles;
+  renderBoard();
+  await wait(animation.reduced?100:540);
+  if(generation!==uiGeneration)return shuffles;
+  clearVortex(generation);
+  if(notify&&!invalid())toast('Поле перемешалось — есть новые ходы!','shuffle');
+  return shuffles;
+}
+function bestMove(){
+  const moves=E.findMoves(state.game.board,state.game);if(!moves.length)return null;
+  if(state.game.level===1&&state.game.turn===0&&E.validSwap(state.game.board,{r:2,c:2},{r:3,c:2},state.game))return [{r:2,c:2},{r:3,c:2}];
+  const objectives=E.objectiveProgress(level(),state.game),wanted=new Set(objectives.filter(objective=>!objective.done&&objective.type==='collect').map(objective=>objective.targetType));
+  const needIce=objectives.some(objective=>!objective.done&&objective.type==='frozen'),needCrates=objectives.some(objective=>!objective.done&&objective.type==='crates'),needSpecials=objectives.some(objective=>!objective.done&&objective.type==='specials'),needDynamite=objectives.some(objective=>!objective.done&&objective.type==='dynamite');
+  let best=moves[0],score=-1;
+  for(const move of moves){
+    const board=E.swap(state.game.board,move[0],move[1]),analysis=E.analyze(board,null,null,state.game);
+    let value=analysis.cleared.length;
+    for(const group of analysis.groups){if(wanted.has(group.type))value+=12;if(group.cells.length>=4)value+=10;}
+    if(needIce)for(const p of analysis.cleared)if(state.game.frozen?.[E.key(p.r,p.c)]||state.game.jelly?.[E.key(p.r,p.c)])value+=20;
+    if(needCrates)for(const p of analysis.cleared)for(const [dr,dc] of [[1,0],[-1,0],[0,1],[0,-1]])if(state.game.crates?.[E.key(p.r+dr,p.c+dc)]>0)value+=12;
+    if(needDynamite)for(const p of analysis.cleared)if(state.game.dynamite?.[E.key(p.r,p.c)]>0)value+=24;
+    if(needSpecials&&(analysis.specials.length||analysis.cleared.some(p=>state.game.board[p.r]?.[p.c]?.special||state.game.board[p.r]?.[p.c]?.type==='rainbow')))value+=18;
+    if(value>score){score=value;best=move;}
+  }
+  return best;
+}
 function hint(){if(ensureTerminalModal())return;if(busy||state.game.status!=='playing')return;const move=bestMove();if(!move){shuffleBoard(true);return;}hinted=move;selected=null;renderBoard();toast('Поменяй подсвеченные конфеты','bulb');clearTimeout(hintTimer);hintTimer=setTimeout(()=>{hinted=[];renderBoard();},4500);}
 function terminalModalType(){return state.game.status==='won'?'win':state.game.status==='lost'?'lose':null;}
 function ensureTerminalModal(){
@@ -361,30 +484,31 @@ function finishDrag(event,cancelled=false){
     suppressClick=true;setTimeout(()=>suppressClick=false,150);if(E.inBounds(b.r,b.c))attemptSwap(a,b);
   }
 }
-async function attemptSwap(a,b,fromDrag=false,dragMotion=null){if(ensureTerminalModal())return;if(busy||state.game.status!=='playing'||!E.adjacent(a,b))return;selected=null;hinted=[];if(!E.validSwap(state.game.board,a,b,state.game)){busy=true;renderBoard({invalid:[a,b]});sound('invalid');haptic();await wait(320);busy=false;renderBoard();return;}busy=true;const beforeA=state.game.board[a.r][a.c],beforeB=state.game.board[b.r][b.c];state.game.board=E.swap(state.game.board,a,b);state.game.moves--;state.game.turn++;renderBoard({swapping:[a,b],dragMotion});renderHUD();sound('select');haptic();await wait(180);let initial=null;
-if(beforeA.type==='rainbow'||beforeB.type==='rainbow'){
-  const rainbowAt=beforeA.type==='rainbow'?b:a,other=beforeA.type==='rainbow'?beforeB:beforeA;
-  initial=E.activate(state.game.board,rainbowAt,other);
-  if(other.special){
-    const add=(r,c)=>{if(E.inBounds(r,c))initial.push({r,c});};
-    if(other.special==='row')for(let c=0;c<8;c++)add(rainbowAt.r,c);
-    if(other.special==='column')for(let r=0;r<8;r++)add(r,rainbowAt.c);
-    if(other.special==='wrapped')for(let r=rainbowAt.r-1;r<=rainbowAt.r+1;r++)for(let c=rainbowAt.c-1;c<=rainbowAt.c+1;c++)add(r,c);
-    if(other.special==='cross'){for(let c=0;c<8;c++)add(rainbowAt.r,c);for(let r=0;r<8;r++)add(r,rainbowAt.c);}
-  }
-}else if(beforeA.special&&beforeB.special){initial=[...E.activate(state.game.board,a),...E.activate(state.game.board,b)];}
-await resolve(initial,b,true);}
-async function resolve(initial=null,preferred=null,turn=false){
+async function attemptSwap(a,b,fromDrag=false,dragMotion=null){if(ensureTerminalModal())return;if(busy||state.game.status!=='playing'||!E.adjacent(a,b))return;selected=null;hinted=[];if(!E.validSwap(state.game.board,a,b,state.game)){busy=true;renderBoard({invalid:[a,b]});sound('invalid');haptic();await wait(320);busy=false;renderBoard();return;}busy=true;const beforeA=state.game.board[a.r][a.c],beforeB=state.game.board[b.r][b.c];state.game.board=E.swap(state.game.board,a,b);state.game.moves--;state.game.turn++;renderBoard({swapping:[a,b],dragMotion});renderHUD();sound('select');haptic();await wait(180);let initial=null,suppress=[];
+if(E.isRainbow(beforeA)||E.isRainbow(beforeB)){
+  const rainbowAt=E.isRainbow(beforeA)?b:a,otherAt=E.isRainbow(beforeA)?a:b,other=E.isRainbow(beforeA)?beforeB:beforeA;
+  initial=E.activate(state.game.board,rainbowAt,other,otherAt);
+  suppress=[rainbowAt,otherAt];
+}else if(beforeA.special&&beforeB.special){
+  // After the swap each special sits at the opposite cell. Passing the other
+  // original piece makes both activations use the combined cross rule.
+  initial=[...E.activate(state.game.board,a,beforeA),...E.activate(state.game.board,b,beforeB)];
+  suppress=[a,b];
+}
+await resolve(initial,b,true,suppress);}
+async function resolve(initial=null,preferred=null,turn=false,suppress=[]){
   const generation=uiGeneration;
-  let positions=initial,cascade=0,combo=false;
+  let positions=initial,cascade=0,combo=false,autoPasses=0;
   while(true){
     if(generation!==uiGeneration)return;
+    if(cascade>=30)break;
     const forced=positions?.length?positions:null;
-    let analysis=forced?E.analyze(state.game.board,null,forced,state.game):E.analyze(state.game.board,preferred,null,state.game);
+    let analysis=forced?E.analyze(state.game.board,null,forced,state.game,{suppress}):E.analyze(state.game.board,preferred,null,state.game);
     let unique=[...new Map(analysis.cleared.map(p=>[E.key(p.r,p.c),p])).values()],auto=null;
-    // Finish ordinary cascades first. Whenever gravity exposes a new special,
-    // detonate it too; repeat until neither matches nor specials remain.
-    if(!unique.length&&!forced&&state.game.status==='playing'&&E.won(level(),state.game)&&state.game.board.some(row=>row.some(p=>p&&(p.special||p.type==='rainbow')))){
+    // Auto-finish is a feature, but it is capped so a chain cannot become a
+    // free win or an endless source of new special candies.
+    if(!unique.length&&!forced&&turn&&autoPasses<3&&state.game.status==='playing'&&E.won(level(),state.game)&&state.game.board.some(row=>row.some(p=>p&&(p.special||p.type==='rainbow')))){
+      autoPasses++;
       const detonation=E.detonateAll(state.game.board);
       if(detonation.cleared.length){
         auto=detonation;
@@ -393,23 +517,32 @@ async function resolve(initial=null,preferred=null,turn=false){
       }
     }
     if(!unique.length)break;
+    const activations=analysis.activations||[];
     const removed=unique.filter(p=>state.game.board[p.r]?.[p.c]&&!Number(state.game.frozen?.[E.key(p.r,p.c)])).map(p=>({...state.game.board[p.r][p.c],...p}));
     const defusing=unique.filter(p=>state.game.board[p.r]?.[p.c]&&!Number(state.game.frozen?.[E.key(p.r,p.c)])&&Number(state.game.dynamite?.[E.key(p.r,p.c)])>0);
+    const specialEventKeys=new Set();
+    for(const p of removed)if(p.special||p.type==='rainbow')specialEventKeys.add(E.key(p.r,p.c));
+    for(const a of activations)specialEventKeys.add(E.key(a.r,a.c));
+    const specialEvents=specialEventKeys.size;
+    if(specialEvents)state.game.specials=(Number(state.game.specials)||0)+specialEvents;
     const points=removed.length*60*Math.min(cascade+1,5)+analysis.specials.length*120+(analysis.autoBonus||0)+defusing.length*100;
     state.game.score+=points;trackLevelQuest('score',points);state.stats.score=Math.max(state.stats.score,state.game.score);state.stats.matches+=analysis.groups.length||1;state.stats.candies+=removed.length;Q.track(state,'candies',removed.length);Q.track(state,'score',points);
     for(const p of removed){if(E.TYPES.includes(p.type))state.game.collected[p.type]=(state.game.collected[p.type]||0)+1;if(p.type==='red')Q.track(state,'red');const jellyKey=E.key(p.r,p.c);if(state.game.jelly?.[jellyKey]){delete state.game.jelly[jellyKey];Q.track(state,'jelly');}}
     trackLevelQuest('candies',removed.length);if(auto){combo=true;feedback(`Авто-финиш! +${format(analysis.autoBonus)}`);sound('auto');haptic();}
     else if(cascade>0||analysis.specials.length){combo=true;feedback(cascade>0?`Комбо ×${cascade+1}!`:'Сладко!');sound('combo');}
     else{sound('match');if(removed.length>=4)feedback('Вкусно!');}
-    renderHUD();renderBoard({clearing:unique,auto:!!auto,activations:auto?.activations||[]});particles(unique,auto?10:5);if(auto)blastEffects(auto.activations);
-    const revealTime=auto?620+Math.min(540,Math.max(0,auto.activations.length-1)*90):240;
+    renderHUD();renderBoard({clearing:unique,auto:!!auto,activations});particles(unique,auto||activations.length?10:5);if(activations.length)blastEffects(activations);
+    const revealTime=auto?620+Math.min(540,Math.max(0,auto.activations.length-1)*90):activations.length?420+Math.min(540,Math.max(0,activations.length-1)*90):240;
     await wait(state.settings.motion?revealTime:30);if(generation!==uiGeneration)return;
     for(const s of analysis.specials){state.game.board[s.r][s.c]=E.candy(s.special==='rainbow'?'rainbow':s.type,s.special==='rainbow'?null:s.special);state.stats.specials=(state.stats.specials||0)+1;Q.track(state,'specials');}
-    const result=E.clear(state.game.board,unique,Math.random,state.game),defused=result.defusedDynamite||[];trackLevelQuest('frozen',result.brokenFrozen.length);trackLevelQuest('crates',result.brokenCrates.length);trackLevelQuest('dynamite',defused.length);Q.trackChallenge(state,'frozen',result.brokenFrozen.length);Q.trackChallenge(state,'crates',result.brokenCrates.length);Q.trackChallenge(state,'dynamite',defused.length);if(defused.length)feedback('Динамит обезврежен! +100');state.game.board=result.board;renderBoard({drops:result.drops,auto:!!auto});
+    const result=E.clear(state.game.board,unique,Math.random,state.game,{noSpecials:auto||(turn&&E.won(level(),state.game))}),defused=result.defusedDynamite||[];trackLevelQuest('frozen',result.brokenFrozen.length);trackLevelQuest('crates',result.brokenCrates.length);trackLevelQuest('dynamite',defused.length);Q.trackChallenge(state,'frozen',result.brokenFrozen.length);Q.trackChallenge(state,'crates',result.brokenCrates.length);Q.trackChallenge(state,'dynamite',defused.length);if(defused.length)feedback('Динамит обезврежен! +100');state.game.board=result.board;renderBoard({drops:result.drops,auto:!!auto});
     await wait(state.settings.motion?(auto?380:320):30);if(generation!==uiGeneration)return;
-    positions=null;preferred=null;cascade++;
+    positions=null;preferred=null;suppress=[];cascade++;
   }
-  if(combo){state.game.combo++;state.stats.combos++;Q.track(state,'combos');trackLevelQuest('combos',1);}if(E.findMatches(state.game.board).length)state.game.board=E.shuffle(state.game.board,Math.random,state.game);if(!E.findMoves(state.game.board,state.game).length){state.game.board=E.shuffle(state.game.board,Math.random,state.game);toast('Поле перемешалось — есть новые ходы!','shuffle');}busy=false;selected=null;hinted=[];checkAchievements();renderAll();save();if(turn)finishTurn();resetHint();
+  if(combo){state.game.combo++;state.stats.combos++;Q.track(state,'combos');trackLevelQuest('combos',1);}
+  await recoverBoard(false,true,generation);
+  if(generation!==uiGeneration)return;
+  busy=false;selected=null;hinted=[];checkAchievements();renderAll();save();if(turn)finishTurn();resetHint();
 }
 async function finishTurn(){
   const terminal=terminalModalType();if(terminal){ensureTerminalModal();return;}if(state.game.status!=='playing')return;
@@ -424,13 +557,13 @@ async function finishTurn(){
   // decides the result: success only when the objective is complete then.
   if(state.game.moves<=0){
     if(E.won(level(),state.game)){win();return;}
-    state.game.status='lost';if(state.lives===5)state.lastLifeAt=Date.now();state.lives=Math.max(0,state.lives-1);save();renderAll();ensureTerminalModal();
+    state.game.status='lost';state.levelAttempts=state.levelAttempts||{};const lostLevel=state.game.level;state.levelAttempts[lostLevel]=Math.min(3,(Number(state.levelAttempts[lostLevel])||0)+1);if(state.lives===5)state.lastLifeAt=Date.now();state.lives=Math.max(0,state.lives-1);save();renderAll();ensureTerminalModal();
   }
 }
 function advanceNetworkAfterWin(){if(!networkActive||state.game.status!=='won')return false;const completed=state.game.level;if(completed>=MAX_LEVEL){toast(`Финиш! Все ${MAX_LEVEL} уровней пройдены`,'trophy');return false;}return startNetworkLevel(completed+1,false);}
 function win(){
   if(state.game.status==='won'){if(!advanceNetworkAfterWin())ensureTerminalModal();return;}
-  const completedLevel=state.game.level;
+  const completedLevel=state.game.level;if(state.levelAttempts)state.levelAttempts[completedLevel]=0;
   state.game.status='won';const networkResult=networkActive?recordNetworkWin():null;
   const stars=Math.max(1,E.stars(level(),state.game.score));
   state.completed[completedLevel]=Math.max(state.completed[completedLevel]||0,stars);state.unlocked=Math.min(MAX_LEVEL,Math.max(state.unlocked,completedLevel+1));state.stats.wins++;if(stars===3)state.stats.perfect++;Q.track(state,'wins');state.lastReward=50+stars*10;state.lastQuestReward=null;state.coins+=state.lastReward;
@@ -469,8 +602,14 @@ async function useTargetBooster(id,p){
     const piece=state.game.board[p.r][p.c],crate=Number(state.game.crates?.[E.key(p.r,p.c)])>0;
     positions=crate?[p]:piece?.type==='rainbow'?E.activate(state.game.board,p,{type:mostCommonType(piece)}):E.activate(state.game.board,p);
   }else if(id==='rainbow'){
-    const type=mostCommonType(state.game.board[p.r][p.c]);
-    for(let r=0;r<8;r++)for(let c=0;c<8;c++){const piece=state.game.board[r][c];if(piece&&(piece.type===type||piece.type==='rainbow'))positions.push({r,c});}
+    const target=state.game.board[p.r][p.c];
+    if(E.isRainbow(target)){
+      // A purchased rainbow used on a rainbow clears the entire field.
+      positions=E.activate(state.game.board,p,{type:'rainbow'});
+    }else{
+      const type=mostCommonType(target);
+      for(let r=0;r<8;r++)for(let c=0;c<8;c++){const piece=state.game.board[r][c];if(piece&&(piece.type===type||E.isRainbow(piece)))positions.push({r,c});}
+    }
   }else if(id==='blast'){
     for(let r=p.r-1;r<=p.r+1;r++)for(let c=p.c-1;c<=p.c+1;c++)if(E.inBounds(r,c)&&(state.game.board[r][c]||Number(state.game.crates?.[E.key(r,c)])>0||Number(state.game.dynamite?.[E.key(r,c)])>0))positions.push({r,c});
   }else if(id==='storm'){
@@ -487,8 +626,12 @@ async function useTargetBooster(id,p){
 async function shuffleBoard(free=false){
   if(ensureTerminalModal())return;
   if(busy||state.game.status!=='playing')return;
+  const generation=uiGeneration;
   if(!free){if(state.inventory.shuffle<=0){showModal('shop');return;}state.inventory.shuffle--;state.stats.boosters++;Q.track(state,'boosters');}
-  busy=true;state.game.board=E.shuffle(state.game.board,Math.random,state.game);hinted=[];selected=null;renderBoard({drops:state.game.board.flatMap((row,r)=>row.map((_,c)=>({r,c,distance:2})))});renderBoosters();sound('combo');await wait(320);busy=false;checkAchievements();save();renderAll();if(!free)toast('Новое поле — новые возможности!','shuffle');
+  busy=true;hinted=[];selected=null;renderBoard();renderBoosters();
+  await recoverBoard(true,false,generation);
+  if(generation!==uiGeneration)return;
+  busy=false;checkAchievements();save();renderAll();if(!free)toast('Новое поле — новые возможности!','shuffle');
 }
 function useSuperMoves(){
   if(ensureTerminalModal())return;
@@ -506,9 +649,9 @@ function booster(id){
   const hints={hammer:'Выбери конфету для молотка',rainbow:'Выбери цвет для радуги',blast:'Выбери центр взрыва 3×3',storm:'Выбери цвет для супер-радуги'};
   if(activeBooster)toast(hints[id],id);
 }
-function startLevel(id){if(busy)return;cancelWheelSpin();clearTimeout(wheelAutoTimer);wheelAutoTimer=null;musicMenuOpen=false;state.lastQuestReward=null;const l=E.levelFor(id);if(!l||id>state.unlocked){toast('Сначала пройди предыдущие уровни','lock');return;}if(networkActive){if(id===MAX_LEVEL&&state.game.level===MAX_LEVEL&&state.game.status==='won'){toast('Финиш! Соревнование завершено','trophy');return;}if(id===state.game.level)startNetworkLevel(id,false);else toast('В онлайн-соревновании уровни идут автоматически','flag');return;}uiGeneration++;state.game=E.newGame(l,2026+id);selected=null;activeBooster=null;hinted=[];focus={r:0,c:0};busy=false;closeModal();save();renderAll();resetHint();if(id>1)toast(`Уровень ${id}: ${l.name}`,'flag');}
+function startLevel(id){if(busy)return;cancelWheelSpin();clearTimeout(wheelAutoTimer);wheelAutoTimer=null;musicMenuOpen=false;state.lastQuestReward=null;const l=E.levelFor(id);if(!l||id>state.unlocked){toast('Сначала пройди предыдущие уровни','lock');return;}if(networkActive){if(id===MAX_LEVEL&&state.game.level===MAX_LEVEL&&state.game.status==='won'){toast('Финиш! Соревнование завершено','trophy');return;}if(id===state.game.level)startNetworkLevel(id,false);else toast('В онлайн-соревновании уровни идут автоматически','flag');return;}uiGeneration++;const attempts=networkActive?0:Math.max(0,Math.floor(Number(state.levelAttempts?.[id])||0));state.game=E.newGame(l,2026+id+attempts*1009,{attempt:attempts,failures:attempts});selected=null;activeBooster=null;hinted=[];focus={r:0,c:0};busy=false;closeModal();save();renderAll();resetHint();if(id>1)toast(`Уровень ${id}: ${l.name}`,'flag');}
 function setNetworkActive(value){networkActive=!!value;if(networkActive)networkData();}
-function startNetworkLevel(id,resetProgress=false){const l=E.levelFor(Number(id));if(!l||busy)return false;networkActive=true;const previous=state.game.network?normalizeNetworkData(state.game.network):null,identity=previous?{name:previous.name,avatar:previous.avatar}:{},data=resetProgress||!previous?freshNetworkData():previous;data.name=identity.name||data.name;data.avatar=identity.avatar||data.avatar;data.finished=false;data.finishedAt=null;data.levelStartedAt=Date.now();uiGeneration++;state.game=E.newGame(l,2026+l.id);state.game.network=data;let networkId=0;for(const row of state.game.board)for(const piece of row)if(piece)piece.id=++networkId;selected=null;activeBooster=null;hinted=[];focus={r:0,c:0};busy=false;closeModal();save();renderAll();resetHint();return true;}
+function startNetworkLevel(id,resetProgress=false){const l=E.levelFor(Number(id));if(!l||busy)return false;networkActive=true;const previous=state.game.network?normalizeNetworkData(state.game.network):null,identity=previous?{name:previous.name,avatar:previous.avatar}:{},data=resetProgress||!previous?freshNetworkData():previous;data.name=identity.name||data.name;data.avatar=identity.avatar||data.avatar;data.finished=false;data.finishedAt=null;data.levelStartedAt=Date.now();uiGeneration++;state.game=E.newGame(l,2026+l.id,{attempt:0,failures:0});state.game.network=data;let networkId=0;for(const row of state.game.board)for(const piece of row)if(piece)piece.id=++networkId;selected=null;activeBooster=null;hinted=[];focus={r:0,c:0};busy=false;closeModal();save();renderAll();resetHint();return true;}
 function restart(){if(busy)return;if(state.lives===0)state.lives=5;startLevel(state.game.level);}
 function claimQuest(id){
   const category=Q.categoryFor(id),q=category?Q.findQuest(category,id):null;
@@ -657,7 +800,7 @@ else if(type==='haptics'){
   html=modalHeader('Вибрация','Отдельные настройки тактильного отклика','vibrate')+`<div class="settings-list haptic-settings"><div class="setting-row"><span data-icon="vibrate"></span><div class="setting-copy"><strong>Включить вибрацию</strong><small>Отклик при ходе и комбо</small></div><button class="switch ${state.settings.haptics?'on':''}" data-action="setting" data-setting="haptics" role="switch" aria-checked="${state.settings.haptics}" aria-label="Включить вибрацию"></button></div><div class="setting-row haptic-control-row"><span data-icon="vibrate"></span><div class="setting-copy"><strong>Длительность</strong><small>30–500 мс</small></div><input type="range" min="30" max="500" step="5" value="${state.settings.hapticDuration}" data-action="haptic-duration" aria-label="Длительность вибрации"><output data-haptic-value="duration">${state.settings.hapticDuration} мс</output></div><div class="setting-row haptic-control-row"><span data-icon="vibrate"></span><div class="setting-copy"><strong>Сила</strong><small>Сила отклика на Android</small></div><input type="range" min="10" max="100" step="5" value="${state.settings.hapticStrength}" data-action="haptic-strength" aria-label="Сила вибрации"><output data-haptic-value="strength">${state.settings.hapticStrength}%</output></div><p class="haptic-note">Эти параметры не связаны с пунктом «Анимации». Тестовый импульс проигрывается при включении и изменении.</p><button class="secondary-button" data-action="haptic-test">Проверить вибрацию</button></div><div class="modal-actions"><button class="secondary-button" data-action="settings">Назад к настройкам</button><button class="primary-button" data-action="close">Готово</button></div>`;
   $$('[data-icon]',content).forEach(el=>el.innerHTML=icon(el.dataset.icon));
 }
-else if(type==='help'){html=modalHeader('Как играть','Просто, сладко и без спешки','help')+`<div class="help-candies">${['red','orange','yellow','green','blue','purple'].map(t=>candy(t)).join('')}</div><div class="help-steps"><div class="help-step"><span class="step-number">1</span><p><b>Меняй соседние конфеты</b> свайпом или двумя касаниями. Три одинаковые в ряд исчезают.</p></div><div class="help-step"><span class="step-number">2</span><p><b>Играй до конца ходов</b> даже после цели. Победа определяется в конце; собирай конфеты, очки или очищай желе.</p></div><div class="help-step"><span class="step-number">3</span><p><b>4 в ряд</b> — полосатая конфета. <b>5 в ряд</b> — радуга. <b>Т или Г</b> — взрыв вокруг.</p></div><div class="help-step"><span class="step-number">4</span><p><b>Лёд:</b> замороженную конфету нельзя обменять; совпадение на её клетке или взрыв снимает один слой льда, а конфету можно собрать следующим ударом. <b>Ящики:</b> два попадания соседними совпадениями, специальным взрывом или молотком открывают ящик, затем конфеты падают через его клетку. <b>Динамит:</b> он стоит на клетке и не обменивается; совпадение или взрыв прямо на нём обезвреживает фитиль и даёт 100 очков. Если число ходов дошло до нуля, динамит взрывается сам и очищает область 3×3. Бонусы не тратят ходы.</p></div></div><div class="modal-actions"><button class="primary-button" data-action="close">Всё понятно! ${icon('play')}</button></div>`;}
+else if(type==='help'){html=modalHeader('Как играть','Просто, сладко и без спешки','help')+`<div class="help-candies">${['red','orange','yellow','green','blue','purple'].map(t=>candy(t)).join('')}</div><div class="help-steps"><div class="help-step"><span class="step-number">1</span><p><b>Меняй соседние конфеты</b> свайпом или двумя касаниями. Три одинаковые в ряд исчезают.</p></div><div class="help-step"><span class="step-number">2</span><p><b>Играй до конца ходов</b> даже после цели. Победа определяется в конце; собирай конфеты, очки или очищай желе.</p></div><div class="help-step"><span class="step-number">3</span><p><b>4 в ряд</b> — полосатая конфета. <b>5 в ряд</b> — радуга. <b>Т или Г</b> — взрыв вокруг. <b>Комбо:</b> два специальных дают кресты; радуга с полосатой — её цвет плюс два ряда и два столбца; две радуги — всё поле. <b>Специальная в новых 4:</b> сначала её взрыв, затем новая специальная.</p></div><div class="help-step"><span class="step-number">4</span><p><b>Лёд:</b> замороженную конфету нельзя обменять; совпадение на её клетке или взрыв снимает один слой льда, а конфету можно собрать следующим ударом. <b>Ящики:</b> два попадания соседними совпадениями, специальным взрывом или молотком открывают ящик, затем конфеты падают через его клетку. <b>Динамит:</b> он стоит на клетке и не обменивается; совпадение или взрыв прямо на нём обезвреживает фитиль и даёт 100 очков. Если число ходов дошло до нуля, динамит взрывается сам и очищает область 3×3. Бонусы не тратят ходы.</p></div></div><div class="modal-actions"><button class="primary-button" data-action="close">Всё понятно! ${icon('play')}</button></div>`;}
 else if(type==='shop'){
   const items=BOOSTER_IDS.map(id=>[id,BOOSTER_INFO[id].name,BOOSTER_INFO[id].description,BOOSTER_INFO[id].price]);
   html=modalHeader('Сладкие бонусы',`У тебя ${format(state.coins)} монет. Только игровые награды!`,'gift')+`<div class="modal-list">${items.map(([id,title,desc,price])=>`<div class="modal-card shop-card"><div class="booster-art">${A.booster(id)}</div><div class="quest-copy"><strong>${title} <small>• ${state.inventory[id]||0} в запасе</small></strong><p>${desc}</p></div><button class="claim-button" data-action="buy" data-id="${id}" ${state.coins<price?'disabled':''}>${price} монет</button></div>`).join('')}</div>`;
@@ -710,12 +853,81 @@ $('#board').addEventListener('keydown',e=>{if(ensureTerminalModal())return;const
  },true);document.addEventListener('fullscreenchange',()=>{fullscreen=!!document.fullscreenElement;document.body.classList.toggle('focus-mode',fullscreen);renderHeader();});window.addEventListener('native-window',e=>{fullscreen=!!e.detail?.fullscreen;document.body.classList.toggle('focus-mode',fullscreen);renderHeader();});document.addEventListener('visibilitychange',()=>{document.body.classList.toggle('page-hidden',document.hidden);if(document.hidden){clearTimeout(hintTimer);window.CandyAudio?.setVisible(false);}else{resetDaily();lifeTick();resetHint();window.CandyAudio?.setVisible(true);music();}});document.addEventListener('change',e=>{if(e.target.matches('[data-action="haptic-duration"],[data-action="haptic-strength"]'))updateHapticSetting(e.target,true);});document.addEventListener('input',e=>{if(e.target.matches('[data-action="music-volume"]')){state.settings.musicVolume=Number(e.target.value)/100;window.CandyAudio?.setVolume(state.settings.musicVolume);save();}if(e.target.matches('[data-action="haptic-duration"],[data-action="haptic-strength"]'))updateHapticSetting(e.target,false);});window.addEventListener('beforeunload',save);setInterval(lifeTick,30000);save();ensureTerminalModal();}
 init();
 function loadNetworkGame(snapshot){
-  if(!snapshot||!Number.isInteger(Number(snapshot.level)))return false;
+  if(!snapshot||typeof snapshot!=='object'||!Number.isSafeInteger(Number(snapshot.level)))return false;
   const id=Number(snapshot.level),l=E.levelFor(id);
-  if(!l||!Array.isArray(snapshot.board)||snapshot.board.length!==8)return false;
+  if(!l||!Array.isArray(snapshot.board)||snapshot.board.length!==8||!snapshot.board.every(row=>Array.isArray(row)&&row.length===8))return false;
+  let incoming;
+  try{incoming=copy(snapshot);}catch{return false;}
+  const mechanics=l.mechanics||{},obstacleTypes=['frozen','crates','dynamite'];
+  const seed=Number.isFinite(Number(incoming.spawnSeed))?Number(incoming.spawnSeed):2026+id;
+  const attempt=Math.max(0,Math.floor(Number(incoming.attempt)||0)),failures=Math.max(0,Math.floor(Number(incoming.failures)||0));
+  // Build the target level first. A network snapshot is a complete state, not
+  // a patch: missing obstacle fields must never be filled from the level that
+  // happened to be open on this device.
+  const fresh=E.newGame(l,seed,{attempt,failures});
+  let replaceLayout=false;
+  const incomingRecipe=typeof incoming.recipe==='string'?incoming.recipe:null;
+  if(incomingRecipe&&incomingRecipe!==l.recipe&&incoming.status==='playing'){
+    // A recipe change is a new level definition, not a patch to the old board.
+    // Reset only an active snapshot; terminal snapshots retain their result.
+    incoming=copy(fresh);replaceLayout=true;
+  }
+  for(const type of obstacleTypes){
+    const value=incoming[type];
+    if(value==null){
+      // Legacy clients did not serialize every obstacle map. Migrate such a
+      // snapshot to a fresh, playable version of its own level instead of
+      // rejecting the match or retaining the previous level's maps.
+      incoming[type]=copy(fresh[type]||{});
+      if(Number(mechanics[type])>0)replaceLayout=true;
+      continue;
+    }
+    if(typeof value!=='object'||Array.isArray(value))return false;
+    for(const [k,raw] of Object.entries(value)){
+      const key=Number(k),number=Number(raw);
+      if(!Number.isInteger(key)||key<0||key>=64||!Number.isFinite(number)||number<=0)return false;
+    }
+  }
+  // Overlapping obstacle ownership is corrupt even when the maps happen to be
+  // disjoint after JSON coercion; reject it before changing the current game.
+  for(let i=0;i<obstacleTypes.length;i++)for(let j=i+1;j<obstacleTypes.length;j++){
+    const a=obstacleTypes[i],b=obstacleTypes[j];
+    if(Object.keys(incoming[a]).some(k=>Number(incoming[b][k])>0))return false;
+  }
+  // A played game may have fewer obstacles than its initial layout, but it can
+  // never gain a cell/layer that the target level did not start with. If an
+  // older snapshot contains maps from another level, migrate to the fresh
+  // layout rather than rendering a mixture of two levels.
+  for(const type of obstacleTypes){
+    const expected=fresh[type]||{},actual=incoming[type];
+    const required=Number(mechanics[type])>0;
+    const incompatible=Object.keys(actual).some(k=>!expected[k]||Number(actual[k])>Number(expected[k]));
+    const emptyInitialLayout=required&&Object.keys(actual).length===0&&Number(incoming.turn||0)===0&&Number(incoming.score||0)===0;
+    if((!required&&Object.keys(actual).length>0)||incompatible||emptyInitialLayout){
+      incoming[type]=copy(expected);
+      replaceLayout=true;
+    }
+  }
+  if(incoming.jelly!=null&&(typeof incoming.jelly!=='object'||Array.isArray(incoming.jelly)))return false;
+  if(replaceLayout){
+    // Crate cells must be empty and frozen/dynamite pieces must belong to the
+    // same fresh layout. Keep score, moves and collected progress from the
+    // snapshot, but not its board or obstacle metadata.
+    for(const type of obstacleTypes)incoming[type]=copy(fresh[type]||{});
+    incoming.board=copy(fresh.board);
+    incoming.jelly=copy(fresh.jelly||{});
+    if(fresh.emergencyLayout)incoming.emergencyLayout=true;else delete incoming.emergencyLayout;
+  }else if(incoming.jelly==null){
+    incoming.jelly=Object.fromEntries(Object.entries(incoming.frozen).map(([k,value])=>[k,value]));
+  }else if(!(Number(mechanics.frozen)>0)&&Object.keys(incoming.jelly).length){
+    // Jelly is derived from ice in the current engine. Do not carry a stale
+    // jelly map into a level which has no ice objective.
+    incoming.jelly={};
+  }
+  if(incoming.collected!=null&&(typeof incoming.collected!=='object'||Array.isArray(incoming.collected)))return false;
   cancelWheelSpin();
   const previousNetwork=state.game.network?normalizeNetworkData(state.game.network):null;
-  uiGeneration++;state.game={...state.game,...copy(snapshot),level:id};
+  uiGeneration++;state.game={...fresh,...incoming,level:id,collected:{...fresh.collected,...(incoming.collected||{})}};
   state.game.network=snapshot.network?normalizeNetworkData(snapshot.network):previousNetwork||freshNetworkData();
   selected=null;activeBooster=null;busy=false;hinted=[];pointerStart=null;dragState=null;
   save();renderAll();

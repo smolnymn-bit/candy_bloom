@@ -10,7 +10,7 @@
   <meta name="apple-mobile-web-app-title" content="Candy Bloom">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Candy Bloom — интернет-версия</title>
-  <link rel="icon" type="image/svg+xml" href="./public/assets/icon.svg">
+  <link rel="icon" type="image/png" href="./public/assets/icon-512.png">
   <link rel="apple-touch-icon" href="./public/assets/icon-512.png">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="stylesheet" href="./src/styles.css">
@@ -31,8 +31,7 @@
   <div class="ambient" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></div>
   <header class="topbar">
     <button class="brand" data-action="home" aria-label="Candy Bloom — главная">
-      <img src="./public/assets/icon.svg" alt="" class="brand-icon">
-      <span class="brand-type">candy<span>bloom</span><small>СЛАДКОЕ ПРИКЛЮЧЕНИЕ</small></span>
+      <img src="./public/assets/logo.png" alt="Candy Bloom" class="brand-logo">
     </button>
     <nav class="navigation" aria-label="Главная навигация">
       <button class="nav-item active" data-action="home" aria-current="page"><span data-icon="play"></span><span>Играть</span></button>
@@ -78,12 +77,18 @@
       </div>
       <div class="hud" aria-label="Цель и счёт">
         <div class="hud-card moves-card"><div class="hud-label"><span data-icon="refresh"></span> ХОДЫ</div><strong id="movesCount">24</strong><span class="hud-caption">осталось</span></div>
-        <div class="hud-card target-card"><div class="hud-label"><span data-icon="flag"></span> ЦЕЛЬ</div><div class="target-content"><span id="targetCandy"></span><strong id="targetCount">0 <small>/ 18</small></strong></div><div class="target-track"><i id="targetProgress"></i></div></div>
+        <div class="hud-card target-card"><div class="hud-label"><span data-icon="flag"></span> ЦЕЛЬ</div><div class="target-content"><span id="targetCandy"></span><strong id="targetCount">0 <small>/ 18</small></strong></div><div id="targetObjectives" class="target-objectives" aria-label="Обязательные цели" hidden></div><div class="target-track"><i id="targetProgress"></i></div></div>
         <div class="hud-card score-card"><div class="hud-label"><span data-icon="star"></span> ОЧКИ</div><strong id="scoreCount">0</strong><div class="star-meter" id="starMeter"><span>★</span><span>★</span><span>★</span><i></i></div></div>
       </div>
       <div class="board-wrap" id="boardWrap">
         <div class="board-sparkle sparkle-one" aria-hidden="true">✦</div><div class="board-sparkle sparkle-two" aria-hidden="true">✧</div>
-        <div class="board-frame"><div id="board" class="board" role="grid" aria-label="Игровое поле: 8 на 8 конфет. Меняй соседние конфеты." tabindex="0"></div></div>
+        <div class="board-frame">
+          <div id="board" class="board" role="grid" aria-label="Игровое поле: 8 на 8 конфет. Меняй соседние конфеты." tabindex="0"></div>
+          <div id="boardVortex" class="board-vortex vortex-overlay" role="status" aria-live="polite" aria-label="Перемешивание поля" hidden>
+            <span class="vortex-visual" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="vortex-text">Перемешиваем поле…</span>
+          </div>
+        </div>
         <div id="boardFeedback" class="board-feedback" aria-live="polite"></div>
       </div>
       <div class="boosters" aria-label="Бонусы">
@@ -116,7 +121,7 @@
     </aside>
   </main>
 
-  <footer class="footer"><span><span data-icon="heart"></span> Без рекламы. Без покупок. Только магия.</span><button data-action="help"><span data-icon="help"></span> Как играть</button><span class="footer-version">CANDY BLOOM <i></i> 2.0</span></footer>
+  <footer class="footer"><span><span data-icon="heart"></span> Без рекламы. Без покупок. Только магия.</span><button data-action="help"><span data-icon="help"></span> Как играть</button><span class="footer-version">CANDY BLOOM <i></i> 2.1</span></footer>
   <div class="modal-backdrop" id="modal" hidden><section class="modal" id="modalContent" role="dialog" aria-modal="true" aria-labelledby="modalTitle" tabindex="-1"></section></div>
   <div class="modal-backdrop online-modal-backdrop" id="onlineModal" hidden><section class="modal online-modal" role="dialog" aria-modal="true" aria-labelledby="onlineModalTitle" tabindex="-1"><button class="modal-close online-close" data-online-action="close" aria-label="Закрыть">×</button><div id="onlineModalContent"></div></section></div>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>

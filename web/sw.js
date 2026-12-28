@@ -1,11 +1,12 @@
 /* Candy Bloom Online app shell. API traffic is never cached. */
-const CACHE_NAME = 'candy-bloom-render-shell-v11';
+const CACHE_NAME = 'candy-bloom-render-shell-v13';
 const APP_SHELL = [
   './', './index.html', './manifest.webmanifest', './sw.js',
   './src/styles.css', './src/online.css', './src/engine.js', './src/art.js',
   './src/audio.js', './src/quests.js', './src/game.js', './src/online.js', './src/render-host.js', './src/pwa.js', './src/qrcode.js',
   './public/assets/candy-world.jpg', './public/assets/fredoka-bold.ttf',
   './public/assets/icon-192.png', './public/assets/icon-512.png', './public/assets/icon.svg',
+  './public/assets/logo.png',
   './public/assets/nunito-black.ttf', './public/assets/nunito-bold.ttf', './public/assets/nunito-regular.ttf'
 ];
 
