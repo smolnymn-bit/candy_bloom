@@ -167,7 +167,7 @@
   function openOnlineModal(kind, html) {
     // Settings and online connection are different steps, not stacked modals.
     if ($('#modal') && !$('#modal').hidden) window.CandyBloom?.closeModal?.();
-    modalKind = kind; modalContent.innerHTML = html; modal.hidden = false; document.body.style.overflow = 'hidden';
+    modalKind = kind; modalContent.innerHTML = html; window.CandyBloom?.prepareModalScroll?.(modalContent); modal.hidden = false; document.body.style.overflow = 'hidden';
     setTimeout(() => { const close = $('.online-close', modal); if (close) close.focus(); }, 0);
   }
   function closeOnlineModal() {

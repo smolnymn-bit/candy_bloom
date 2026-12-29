@@ -305,7 +305,7 @@ html[data-theme="dark"] .font-size-scale{color:#e2d0ef}
 .target-card.combined .target-content{display:none}
 .star-meter i{display:none}
 
-/* Fifty-percent transparent backgrounds in both themes. No descendant opacity is changed. */
+/* Glass surfaces keep their original alpha; only section panels are lightened. */
 .navigation,.panel,.hud-card,.tip-panel,.online-rating,.online-opponent{
   background:rgba(255,255,255,.5)!important;
   border-color:rgba(255,255,255,.35)!important;
@@ -319,9 +319,12 @@ html[data-theme="dark"] .online-opponent{
   background:rgba(48,32,65,.5)!important;
   border-color:rgba(255,255,255,.18)!important;
 }
-/* Only light dialog surfaces use .7 alpha; dark dialogs and page panels stay unchanged. */
-.modal{
+/* Light dialogs use .9 alpha; dark dialogs keep their original .5 alpha. */
+html:not([data-theme="dark"]) section.panel{
   background:rgba(255,255,255,.7)!important;
+}
+.modal{
+  background:rgba(255,255,255,.9)!important;
   border-color:rgba(255,255,255,.35)!important;
 }
 html[data-theme="dark"] .modal{
@@ -425,3 +428,33 @@ html[data-theme="light"] .modal-header p{
   .target-card.combined .target-objective-icon .icon{width:16px;height:16px;flex-basis:16px}
   .target-card.combined .target-objective>.icon{width:11px;height:11px;flex-basis:11px}
 }
+
+
+/* Modal shell: header and actions stay fixed; only the single modal-list scrolls. */
+.modal{
+  display:flex;
+  flex-direction:column;
+  overflow:hidden;
+}
+.modal>*{flex-shrink:0}
+.modal>.modal-list,
+#onlineModalContent>.modal-list{
+  flex:1 1 auto;
+  min-height:0;
+  overflow-x:hidden;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  scrollbar-color:#d9b7f4 transparent;
+}
+.modal-list-content{display:flex;flex-direction:column;gap:10px}
+.online-modal>#onlineModalContent,
+#onlineModalContent{display:flex;flex-direction:column;min-height:0;flex:1 1 auto}
+#onlineModalContent>*{flex-shrink:0}
+#onlineModalContent>.modal-list{flex-shrink:1}
+
+
+/* Visible reward labels for the expanded achievement collection. */
+.achievement-reward{display:flex;align-items:center;justify-content:center;gap:4px;margin-top:6px;color:#9460c6;font-size:0.5625rem;font-weight:900}
+.achievement-reward .icon{width:14px;height:14px}
+html[data-theme="dark"] .achievement-reward{color:#e2d0ef}

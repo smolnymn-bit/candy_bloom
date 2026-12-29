@@ -19,3 +19,12 @@ html[data-theme="dark"] .online-result{background:#51365f;color:#f0dcf9}
   flex-wrap:wrap!important;
   justify-content:center!important;
 }
+
+
+/* The PWA reload control matches the adjacent PWA install button in dark mode. */
+html[data-theme="dark"] .pwa-reload-button{
+  background:linear-gradient(180deg,#ff9ac8,#f15b9e)!important;
+  color:#fff!important;
+  border:0!important;
+  box-shadow:0 3px 0 #d94387!important;
+}

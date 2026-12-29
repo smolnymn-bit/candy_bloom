@@ -1,5 +1,5 @@
 /* Candy Bloom Render app shell. API traffic is never cached. */
-const CACHE_NAME = 'candy-bloom-render-shell-v25';
+const CACHE_NAME = 'candy-bloom-render-shell-v26';
 const HARD_RELOAD_PARAM = '_pwa_reload';
 const APP_SHELL = [
   './', './index.html', './manifest.webmanifest', './sw.js',

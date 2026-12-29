@@ -42,7 +42,7 @@ const normalizeFontSize=value=>{
   return Number.isFinite(level)?Math.max(1,Math.min(UI_FONT_LEVELS.length,level)):3;
 };
 const defaultState=()=>({version:2,coins:120,lives:5,lastLifeAt:Date.now(),inventory:{hammer:3,shuffle:2,rainbow:1,blast:1,storm:1,superMoves:1},unlocked:1,completed:{},levelAttempts:{},stats:{matches:0,candies:0,combos:0,boosters:0,specials:0,wins:0,perfect:0,score:0},achievements:{},daily:freshDaily(),weekly:Q.freshWeekly(),path:Q.freshPath(),challenges:Q.freshChallenges(),wheel:Q.freshWheel(),levelQuests:{},giftDate:null,settings:{sound:true,music:false,musicTrack:'bloom',musicVolume:.55,haptics:true,hapticDuration:45,hapticStrength:60,motion:!matchMedia('(prefers-reduced-motion: reduce)').matches,theme:'light',fontSize:3},game:E.newGame(E.LEVELS[0])});
-let state=load(),selected=null,activeBooster=null,busy=false,hinted=[],focus={r:0,c:0},modalType=null,lastFocus=null,toastTimer,hintTimer,musicTimer,audioContext=null,fullscreen=false,uiGeneration=0,networkActive=false,confettiTimer,hapticPreviewTimer,wheelAutoTimer=null,musicMenuOpen=false,wheelRotation=0,wheelSpinning=false,wheelAnimationFrame=0,wheelSpinGeneration=0;
+let state=load(),selected=null,activeBooster=null,busy=false,hinted=[],focus={r:0,c:0},modalType=null,lastFocus=null,toastTimer,hintTimer,musicTimer,audioContext=null,fullscreen=false,uiGeneration=0,networkActive=false,confettiTimer,hapticPreviewTimer,wheelAutoTimer=null,musicMenuOpen=false,wheelRotation=0,wheelSpinning=false,wheelAnimationFrame=0,wheelSpinGeneration=0,paidSpinLockUntil=0;
 let pointerStart=null,suppressClick=false,dragState=null;
 function load(){
   try{
@@ -343,13 +343,39 @@ function renderHUD(){
 }
 function renderHeader(){window.CandyAudio?.setSound(state.settings.sound);$('#livesCount').textContent=state.lives;$('#coinsCount').textContent=format(state.coins);$('#soundButton').innerHTML=icon(state.settings.sound?'sound':'mute');$('#soundButton').setAttribute('aria-label',state.settings.sound?'Выключить звуки':'Включить звуки');$('#fullscreenButton').innerHTML=icon(fullscreen?'window':'fullscreen');$('#fullscreenButton').setAttribute('aria-label',fullscreen?'Оконный режим':'Полный экран');$('#fullscreenButton').title=fullscreen?'Оконный режим':'Полный экран';}
 const QUESTS=Q.DAILY,WEEKLY_QUESTS=Q.WEEKLY,PATH_QUESTS=Q.PATH,CHALLENGE_QUESTS=Q.CHALLENGES;
-const ACHIEVEMENTS=[{id:'first',title:'Первый шаг',description:'Пройди первый уровень',target:1,value:()=>state.stats.wins},{id:'combo',title:'Сладкий комбо',description:'Сделай 10 комбо',target:10,value:()=>state.stats.combos},{id:'collector',title:'Коллекционер',description:'Собери 100 конфет',target:100,value:()=>state.stats.candies},{id:'perfect',title:'Безупречно',description:'Получи 3 звезды на уровне',target:1,value:()=>state.stats.perfect},{id:'explorer',title:'Исследователь',description:'Пройди 10 уровней',target:10,value:()=>Object.keys(state.completed).length},{id:'booster',title:'Мастер бонусов',description:'Используй 5 бонусов',target:5,value:()=>state.stats.boosters}];
+const ACHIEVEMENTS=[
+  {id:'first',title:'Первый шаг',description:'Пройди первый уровень',target:1,value:()=>state.stats.wins},
+  {id:'combo',title:'Сладкий комбо',description:'Сделай 10 комбо',target:10,value:()=>state.stats.combos},
+  {id:'collector',title:'Коллекционер',description:'Собери 100 конфет',target:100,value:()=>state.stats.candies},
+  {id:'perfect',title:'Безупречно',description:'Получи 3 звезды на уровне',target:1,value:()=>state.stats.perfect},
+  {id:'explorer',title:'Исследователь',description:'Пройди 10 уровней',target:10,value:()=>Object.keys(state.completed).length},
+  {id:'booster',title:'Мастер бонусов',description:'Используй 5 бонусов',target:5,value:()=>state.stats.boosters},
+  {id:'specialist',badge:'perfect',title:'Мастер специальных',description:'Создай 25 специальных',target:25,value:()=>state.stats.specials,reward:{id:'rainbow',amount:1}},
+  {id:'cascade-50',badge:'combo',title:'Поток каскадов',description:'Сделай 50 комбо',target:50,value:()=>state.stats.combos,reward:{id:'blast',amount:1}},
+  {id:'collector-500',badge:'collector',title:'Большой улов',description:'Собери 500 конфет',target:500,value:()=>state.stats.candies,reward:{id:'coins',amount:150}},
+  {id:'perfect-10',badge:'perfect',title:'Десять идеальных',description:'Получи 10 трёхзвёздных уровней',target:10,value:()=>state.stats.perfect,reward:{id:'storm',amount:1}},
+  {id:'explorer-25',badge:'explorer',title:'Путешественник',description:'Пройди 25 уровней',target:25,value:()=>Object.keys(state.completed).length,reward:{id:'shuffle',amount:2}},
+  {id:'booster-25',badge:'booster',title:'Коллекционер бонусов',description:'Используй 25 бонусов',target:25,value:()=>state.stats.boosters,reward:{id:'superMoves',amount:2}}
+];
+function achievementReward(a){return a.reward||{id:'coins',amount:20};}
+function achievementRewardLabel(reward){
+  const value=reward||{id:'coins',amount:20},amount=Math.max(1,Math.floor(Number(value.amount)||1));
+  if(value.id==='coins')return `+${format(amount)} монет`;
+  if(value.id==='lives')return `+${amount} ${amount===1?'жизнь':'жизни'}`;
+  const info=BOOSTER_INFO[value.id];return info?`${info.name}${amount>1?` ×${amount}`:''}`:`${value.id} ×${amount}`;
+}
+function grantAchievementReward(reward){
+  const amount=Math.max(1,Math.floor(Number(reward.amount)||1));
+  if(reward.id==='coins'){state.coins+=amount;return;}
+  if(reward.id==='lives'){state.lives=Math.min(Q.MAX_LIVES,state.lives+amount);return;}
+  state.inventory[reward.id]=(Number(state.inventory[reward.id])||0)+amount;
+}
 function questIcon(q){return q.icon==='red'?candy('red'):icon(q.icon);}
 function questRow(q,full=false,category='daily'){
   const value=Math.min(q.target,Q.value(state,category,q)),claimed=Q.isClaimed(state,category,q),ready=Q.canClaim(state,category,q),locked=(category==='weekly'&&Q.weeklyLocked(state,q))||(category==='challenge'&&Q.questLocked(state,q));
   const action=category==='challenge'?'claim-challenge':'claim-quest';
   const label=claimed?'Получено ✓':locked?(category==='challenge'?`После уровня ${q.minLevel}`:'Сначала предыдущий'):ready?`+${q.reward}`:`${q.reward} монет`;
-  return `<div class="${full?'modal-card':'quest-row'}${locked?' quest-locked':''}" data-quest-category="${category}" data-quest-id="${q.id}"><div class="quest-icon ${q.id==='combos'||q.id==='week-combos'||q.id==='path-combos'?'combo':q.id==='wins'||q.id==='week-wins'||q.id==='path-wins'?'level':''}">${questIcon(q)}</div><div class="quest-copy"><strong>${q.title}</strong>${full?`<small>${q.description}</small>`:''}<div class="quest-meta"><div class="quest-track"><i style="width:${value/q.target*100}%"></i></div><small>${value}/${q.target}</small>${!full?`<span class="quest-reward">${icon('coin')}${q.reward}</span>`:''}</div></div>${full?`<button class="claim-button" data-action="${action}" data-id="${q.id}" data-category="${category}" ${!ready?'disabled':''}>${label}</button>`:''}</div>`;
+  return `<div class="${full?'modal-card':'quest-row'}${locked?' quest-locked':''}" data-quest-category="${category}" data-quest-id="${q.id}"><div class="quest-icon ${q.stat==='combos'?'combo':q.stat==='wins'?'level':''}">${questIcon(q)}</div><div class="quest-copy"><strong>${q.title}</strong>${full?`<small>${q.description}</small>`:''}<div class="quest-meta"><div class="quest-track"><i style="width:${value/q.target*100}%"></i></div><small>${value}/${q.target}</small>${!full?`<span class="quest-reward">${icon('coin')}${q.reward}</span>`:''}</div></div>${full?`<button class="claim-button" data-action="${action}" data-id="${q.id}" data-category="${category}" ${!ready?'disabled':''}>${label}</button>`:''}</div>`;
 }
 function refreshQuestRow(category,id,root=document){
   if(!root)return;
@@ -371,10 +397,20 @@ function refreshQuestAfterClaim(category,id){
   renderHeader();renderBoosters();
 }
 function questSection(title,subtitle,quests,category){return `<section class="quest-section ${category}-quests"><div class="quest-section-title"><h3>${title}</h3><small>${subtitle}</small></div><div class="modal-list">${quests.map(q=>questRow(q,true,category)).join('')}</div></section>`;}
-function renderSidebars(){const w=world(),done=Object.keys(state.completed).filter(k=>Math.floor((Number(k)-1)/10)+1===w.id).length;$('#worldName').textContent=w.name;$('#worldDescription').textContent=w.description;$('#worldNumber').textContent=w.id;$('#worldProgress').textContent=done;$('#worldProgressBar').style.width=done/10*100+'%';$('#worldList').innerHTML=[...E.WORLDS,...(w.id>6?[w]:[])].map(x=>`<button class="world-item ${x.id===w.id?'active':x.id>Math.ceil(state.unlocked/10)?'locked':''}" data-action="map" data-world="${x.id}"><span class="world-item-icon">${icon(x.icon)}</span><span class="world-item-copy"><strong>${x.name}</strong><small>Уровни ${x.range}</small></span>${icon(x.id>Math.ceil(state.unlocked/10)?'lock':'chevron')}</button>`).join('');$('#questPreview').innerHTML=QUESTS.map(q=>questRow(q)).join('');$('#achievementCount').textContent=`${Object.keys(state.achievements).length}/6`;$('#achievementPreview').innerHTML=ACHIEVEMENTS.slice(0,3).map(a=>`<button class="achievement-item" data-action="achievements"><span class="badge ${state.achievements[a.id]?'':'locked'}">${A.badge(a.id)}</span><div class="badge-label">${a.title}</div></button>`).join('');const claimed=state.giftDate===today(),gift=$('#dailyGiftButton');gift.classList.toggle('claimed',claimed);gift.disabled=claimed;gift.innerHTML=icon(claimed?'check':'gift')+`<span>${claimed?'Подарок получен':'Забрать подарок'}</span>`;}
+function renderSidebars(){const w=world(),done=Object.keys(state.completed).filter(k=>Math.floor((Number(k)-1)/10)+1===w.id).length;$('#worldName').textContent=w.name;$('#worldDescription').textContent=w.description;$('#worldNumber').textContent=w.id;$('#worldProgress').textContent=done;$('#worldProgressBar').style.width=done/10*100+'%';$('#worldList').innerHTML=[...E.WORLDS,...(w.id>6?[w]:[])].map(x=>`<button class="world-item ${x.id===w.id?'active':x.id>Math.ceil(state.unlocked/10)?'locked':''}" data-action="map" data-world="${x.id}"><span class="world-item-icon">${icon(x.icon)}</span><span class="world-item-copy"><strong>${x.name}</strong><small>Уровни ${x.range}</small></span>${icon(x.id>Math.ceil(state.unlocked/10)?'lock':'chevron')}</button>`).join('');$('#questPreview').innerHTML=QUESTS.map(q=>questRow(q)).join('');$('#achievementCount').textContent=`${Object.keys(state.achievements).length}/${ACHIEVEMENTS.length}`;$('#achievementPreview').innerHTML=ACHIEVEMENTS.slice(0,3).map(a=>`<button class="achievement-item" data-action="achievements"><span class="badge ${state.achievements[a.id]?'':'locked'}">${A.badge(a.badge||a.id)}</span><div class="badge-label">${a.title}</div></button>`).join('');const claimed=state.giftDate===today(),gift=$('#dailyGiftButton');gift.classList.toggle('claimed',claimed);gift.disabled=claimed;gift.innerHTML=icon(claimed?'check':'gift')+`<span>${claimed?'Подарок получен':'Забрать подарок'}</span>`;}
 function renderBoosters(){for(const id of BOOSTER_IDS){const count=$(`#${id}Count`);if(count)count.textContent=state.inventory[id]||0;const b=$(`[data-booster="${id}"]`);if(!b)continue;b.classList.toggle('active',activeBooster===id);b.setAttribute('aria-pressed',activeBooster===id?'true':'false');b.setAttribute('aria-label',`${BOOSTER_INFO[id].name}: ${BOOSTER_INFO[id].description}. В запасе: ${state.inventory[id]||0}`);}}
 function renderAll(){if(!busy)clearVortex();renderHeader();renderHUD();renderBoard();renderSidebars();renderBoosters();document.body.classList.toggle('reduce-motion',!state.settings.motion);}
-function checkAchievements(){let unlocked=[];for(const a of ACHIEVEMENTS)if(!state.achievements[a.id]&&a.value()>=a.target){state.achievements[a.id]=true;unlocked.push(a);state.coins+=20;}if(unlocked.length)toast(`Достижение: ${unlocked[0].title}! +20 монет`,'trophy');}
+function checkAchievements(){
+  let unlocked=[];
+  for(const a of ACHIEVEMENTS)if(!state.achievements[a.id]&&a.value()>=a.target){
+    state.achievements[a.id]=true;
+    const reward=achievementReward(a);grantAchievementReward(reward);unlocked.push({...a,reward});
+  }
+  if(unlocked.length){
+    const first=unlocked[0],extra=unlocked.length>1?` +${unlocked.length-1} ещё`:'';
+    toast(`Достижение: ${first.title}! ${achievementRewardLabel(first.reward)}${extra}`,'trophy');
+  }
+}
 function resetHint(){clearTimeout(hintTimer);hinted=[];hintTimer=setTimeout(()=>{if(!busy&&!modalType&&state.game.status==='playing'&&!selected&&!activeBooster&&!pointerStart&&!dragState){const move=bestMove();if(move){hinted=move;renderBoard();}}},11000);}
 function ensureVortex(){
   let overlay=$('#boardVortex');
@@ -690,7 +726,7 @@ function claimQuest(id){
   if(q.spin)scheduleWheelAutoOpen('quest',700);
 }
 function dailyGift(){if(state.giftDate===today())return;state.giftDate=today();state.coins+=50;state.inventory.hammer++;save();renderAll();sound('gift');confetti();toast('Подарок: 50 монет и молоток!','gift');scheduleWheelAutoOpen('daily',500);}
-function wheelAvailable(source){const status=Q.wheelStatus(state,new Date());return source==='daily'?status.daily:source==='level'?status.level>0:status.quest>0;}
+function wheelAvailable(source){const status=Q.wheelStatus(state,new Date());return source==='daily'?status.daily:source==='level'?status.level>0:source==='paid'?status.paid:status.quest>0;}
 function scheduleWheelAutoOpen(source,delay=500){
   if(!wheelAvailable(source))return;
   clearTimeout(wheelAutoTimer);
@@ -739,7 +775,7 @@ function finishWheelSpin(source,index,generation){
   if(generation!==wheelSpinGeneration)return;
   wheelSpinning=false;wheelAnimationFrame=0;
   const result=Q.spinWheel(state,source,new Date(),Math.random,index);
-  if(!result){setWheelControlsDisabled(false);showModal('wheel');toast('Эта награда ещё недоступна','lock');return;}
+  if(!result){setWheelControlsDisabled(false);showModal('wheel');toast(source==='paid'?`Для платного поворота нужно ${Q.PAID_WHEEL_PRICE} монет`:'Эта награда ещё недоступна','lock');return;}
   save();renderAll();if(modalType==='wheel')showModal('wheel');
   sound('gift');confetti();const r=result.reward;
   toast(`Колесо фортуны: ${r.label}${r.amount>1?` ×${r.amount}`:''}${r.bonusCoins?` +${r.bonusCoins} монет`:''}!`,'gift');
@@ -747,7 +783,12 @@ function finishWheelSpin(source,index,generation){
 function spinWheelAction(source){
   clearTimeout(wheelAutoTimer);wheelAutoTimer=null;
   if(wheelSpinning)return;
-  if(!wheelAvailable(source)){toast('Эта награда ещё недоступна','lock');return;}
+  const now=Date.now();
+  // Reduced motion can finish synchronously. Keep a paid-only click lock so a
+  // double-click cannot charge twice after that immediate completion.
+  if(source==='paid'&&now<paidSpinLockUntil)return;
+  if(!wheelAvailable(source)){toast(source==='paid'?`Для платного поворота нужно ${Q.PAID_WHEEL_PRICE} монет`:'Эта награда ещё недоступна','lock');return;}
+  if(source==='paid')paidSpinLockUntil=now+750;
   if(modalType!=='wheel')showModal('wheel');
   const index=Q.pickWheelIndex(),from=wheelRotation,center=index*45+22.5;
   const desired=(360-center)%360,delta=((desired-(from%360))%360+360)%360,target=from+delta+360*5;
@@ -793,6 +834,28 @@ function updateHapticSetting(input,commit=false){
   if(commit)haptic();else hapticPreviewTimer=setTimeout(()=>haptic(),140);
 }
 async function toggleFullscreen(){const next=!fullscreen;if(window.AndroidGame){try{window.AndroidGame.setFullscreen(next);fullscreen=next&&(!window.AndroidGame.isMultiWindow||!window.AndroidGame.isMultiWindow());if(window.AndroidGame.isMultiWindow?.())toast('Оконный режим Android: системные панели видимы','window');}catch{fullscreen=next;}document.body.classList.toggle('focus-mode',fullscreen);}else{try{if(next){if(document.documentElement.requestFullscreen)await document.documentElement.requestFullscreen();else throw Error('unsupported');fullscreen=true;}else{if(document.fullscreenElement)await document.exitFullscreen();fullscreen=false;}}catch{fullscreen=next;document.body.classList.toggle('focus-mode',fullscreen);toast(fullscreen?'Режим фокуса включён':'Оконный режим включён',fullscreen?'fullscreen':'window');}}document.body.classList.toggle('focus-mode',fullscreen);renderHeader();const settingsFullscreen=$('#modalContent [data-action="fullscreen"]');if(settingsFullscreen)settingsFullscreen.textContent=fullscreen?'В окно':'На весь экран';}
+function prepareModalScroll(root){
+  if(!root)return;
+  const children=[...root.children];
+  const fixedSelector='.modal-header,.modal-close,.modal-actions,.wheel-actions,.online-actions,.danger-button,.text-button,#onlineModalTitle';
+  const fixed=new Set(children.filter(el=>el.matches(fixedSelector)));
+  let scroller=children.find(el=>el.classList.contains('modal-list')&&!fixed.has(el));
+  if(!scroller){
+    scroller=document.createElement('div');scroller.className='modal-list';
+    const footer=children.find(el=>fixed.has(el)&&!el.classList.contains('modal-header')&&!el.classList.contains('modal-close')&&!el.matches('#onlineModalTitle'));
+    root.insertBefore(scroller,footer||null);
+  }
+  const ordered=[];
+  for(const el of children){
+    if(fixed.has(el))continue;
+    if(el===scroller)ordered.push(...scroller.children);
+    else ordered.push(el);
+  }
+  scroller.replaceChildren(...ordered);
+  // Quest sections and other templates already contain lists. Keep their
+  // contents, but make only the outer list a scroll container.
+  for(const el of root.querySelectorAll('.modal-list'))if(el!==scroller){el.classList.remove('modal-list');el.classList.add('modal-list-content');}
+}
 function modalHeader(title,subtitle='',emblem='sparkles',dismissible=true){return `${dismissible?`<button class="modal-close" data-action="close" aria-label="Закрыть">${icon('close')}</button>`:''}<div class="modal-header"><div class="modal-emblem">${icon(emblem)}</div><h2 id="modalTitle">${title}</h2>${subtitle?`<p>${subtitle}</p>`:''}</div>`;}
 function showModal(type){if(wheelSpinning&&type!=='wheel')return;if(!modalType)lastFocus=document.activeElement;if(type!=='settings')musicMenuOpen=false;modalType=type;const modal=$('#modal'),content=$('#modalContent');content.classList.toggle('wide',['map','achievements','quests'].includes(type));content.classList.toggle('wheel-modal',type==='wheel');content.classList.toggle('haptics-modal',type==='haptics');let html='';if(type==='map'){
   const expanded=[];for(let id=61;id<=120;id++)expanded.push(id);
@@ -813,9 +876,11 @@ else if(type==='quests'){
 }
 else if(type==='wheel'){
   const status=Q.wheelStatus(state,new Date());
-  html=modalHeader('Колесо фортуны','Иконки показывают, что можно выиграть','gift')+wheelMarkup(status)+`<p class="muted wheel-description">Нажмите на доступный поворот. Колесо сделает несколько оборотов и остановится на призе.</p><div class="wheel-actions"><button class="primary-button" data-action="wheel" data-source="daily" ${!status.daily?'disabled':''}>Ежедневное колесо</button><button class="secondary-button" data-action="wheel" data-source="level" ${!status.level?'disabled':''}>За 10 уровней ${status.level?`(${status.level})`:''}</button><button class="secondary-button" data-action="wheel" data-source="quest" ${!status.quest?'disabled':''}>За квест ${status.quest?`(${status.quest})`:''}</button></div><div class="modal-actions"><button class="secondary-button" data-action="close">Продолжить</button></div>`;
+  html=modalHeader('Колесо фортуны','Иконки показывают, что можно выиграть','gift')+wheelMarkup(status)+`<p class="muted wheel-description">Бесплатные повороты доступны по расписанию. «Крутить за 150 монет» можно в любой момент.</p><div class="wheel-actions"><button class="primary-button wheel-paid-button" data-action="wheel" data-source="paid" ${!status.paid?'disabled':''}>Крутить за ${Q.PAID_WHEEL_PRICE} монет</button><button class="secondary-button" data-action="wheel" data-source="daily" ${!status.daily?'disabled':''}>Ежедневное колесо</button><button class="secondary-button" data-action="wheel" data-source="level" ${!status.level?'disabled':''}>За 10 уровней ${status.level?`(${status.level})`:''}</button><button class="secondary-button" data-action="wheel" data-source="quest" ${!status.quest?'disabled':''}>За квест ${status.quest?`(${status.quest})`:''}</button></div><div class="modal-actions"><button class="secondary-button" data-action="close">Продолжить</button></div>`;
 }
-else if(type==='achievements'){html=modalHeader('Твоя коллекция','Каждая победа заслуживает награды','trophy')+`<div class="achievement-grid">${ACHIEVEMENTS.map(a=>{const v=Math.min(a.target,a.value()),earned=!!state.achievements[a.id];return `<div class="achievement-card"><span class="badge ${earned?'':'locked'}">${A.badge(a.id)}</span><h3>${a.title}</h3><p>${a.description}</p><div class="progress-track"><i style="width:${v/a.target*100}%"></i></div><span class="earned-label">${earned?'Получено! +20 монет':`${v} / ${a.target}`}</span></div>`;}).join('')}</div>`;}
+else if(type==='achievements'){
+  html=modalHeader('Твоя коллекция','Каждая победа заслуживает награды','trophy')+`<div class="achievement-grid">${ACHIEVEMENTS.map(a=>{const v=Math.min(a.target,a.value()),earned=!!state.achievements[a.id],reward=achievementReward(a);return `<div class="achievement-card" data-achievement-id="${a.id}"><span class="badge ${earned?'':'locked'}">${A.badge(a.badge||a.id)}</span><h3>${a.title}</h3><p>${a.description}</p><div class="progress-track"><i style="width:${v/a.target*100}%"></i></div><span class="earned-label">${earned?'Получено!':`${v} / ${a.target}`}</span><span class="achievement-reward">${icon('gift')} Награда: ${achievementRewardLabel(reward)}</span></div>`;}).join('')}</div>`;
+}
 else if(type==='settings'){
   const fontSizeLevel=normalizeFontSize(state.settings.fontSize),fontSizeLabel=UI_FONT_LEVELS[fontSizeLevel-1].label;
   const rows=[['sound','Звуки','Сладкие звуки комбо','sound'],['music','Музыка',MUSIC_TRACKS[state.settings.musicTrack]?.name||'Три варианта','music'],['haptics','Вибрация','Отдельная настройка отклика','vibrate'],['motion','Анимации','Каскады, искры и конфетти','motion']];
@@ -842,7 +907,7 @@ else if(type==='pause'){html=modalHeader('Маленькая пауза','Кон
 else if(type==='win'){const stars=state.completed[state.game.level]||1;html=modalHeader('Сладкая победа!',`Уровень ${state.game.level} пройден • ${level().name}`,'trophy',false)+`<div class="victory-stars">${[1,2,3].map(i=>`<span class="${i<=stars?'earned':''}">★</span>`).join('')}</div><div class="victory-reward"><span>${icon('star')} ${format(state.game.score)} очков</span><span>${icon('coin')} +${state.lastReward||50}</span></div><div class="modal-actions"><button class="secondary-button" data-action="restart">${icon('refresh')} Ещё раз</button><button class="primary-button" data-action="${state.game.level<MAX_LEVEL?'next':'map'}">${state.game.level<MAX_LEVEL?'Дальше':'Карта мира'} ${icon('arrow')}</button></div>`;}
 else if(type==='lose'){html=modalHeader('Почти получилось!','Ходы закончились, но сладкое приключение продолжается','heart',false)+`<p class="muted" style="text-align:center">Попробуй снова бесплатно или добавь 5 ходов за 60 монет.</p><div class="modal-actions"><button class="secondary-button" data-action="restart">${icon('refresh')} Ещё раз</button><button class="primary-button" data-action="extra-moves" ${state.coins<60?'disabled':''}>+5 ходов • 60</button></div>`;}
 else if(type==='reset-confirm'){html=modalHeader('Начать заново?','Все уровни, монеты и достижения будут сброшены.','refresh')+`<div class="modal-actions"><button class="secondary-button" data-action="settings">Отмена</button><button class="primary-button" data-action="reset">Сбросить</button></div>`;}
-content.innerHTML=html;if(type==='settings')applyFontSize();updateHapticControls();if(wheelSpinning)setWheelControlsDisabled(true);modal.hidden=false;document.body.style.overflow='hidden';$$('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.action===type));setTimeout(()=>$('.modal-close',content)?.focus(),0);}
+content.innerHTML=html;prepareModalScroll(content);if(type==='settings')applyFontSize();updateHapticControls();if(wheelSpinning)setWheelControlsDisabled(true);modal.hidden=false;document.body.style.overflow='hidden';$$('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.action===type));setTimeout(()=>$('.modal-close',content)?.focus(),0);}
 function closeModal(){
   if(wheelSpinning)return;
   if(ensureTerminalModal())return;
@@ -973,5 +1038,5 @@ function loadNetworkGame(snapshot){
   resetHint();return true;
 }
 // Public diagnostics and network recovery controls for the online shell and tests.
-window.CandyBloom={getState:()=>copy(state),getMoves:()=>E.findMoves(state.game.board,state.game),isBusy:()=>busy,isNetworkActive:()=>networkActive,getTheme:()=>resolvedTheme(),getFontSize:()=>normalizeFontSize(state.settings.fontSize),getFontScale:()=>UI_FONT_LEVELS[normalizeFontSize(state.settings.fontSize)-1].scale,getSystemDark:systemDark,getAudioState:()=>window.CandyAudio?.getState(),showModal,closeModal,handleBack,render:renderAll,startLevel,setNetworkActive,setNetworkProfile,startNetworkLevel,loadNetworkGame};
+window.CandyBloom={getState:()=>copy(state),getMoves:()=>E.findMoves(state.game.board,state.game),isBusy:()=>busy,isNetworkActive:()=>networkActive,getTheme:()=>resolvedTheme(),getFontSize:()=>normalizeFontSize(state.settings.fontSize),getFontScale:()=>UI_FONT_LEVELS[normalizeFontSize(state.settings.fontSize)-1].scale,getSystemDark:systemDark,getAudioState:()=>window.CandyAudio?.getState(),showModal,closeModal,handleBack,prepareModalScroll,render:renderAll,startLevel,setNetworkActive,setNetworkProfile,startNetworkLevel,loadNetworkGame};
 })();
