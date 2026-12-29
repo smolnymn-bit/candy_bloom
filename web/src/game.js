@@ -108,10 +108,52 @@ function haptic(duration=null,strength=null){
 function music(){window.CandyAudio?.setTrack(state.settings.musicTrack);window.CandyAudio?.setMusic(state.settings.music);}
 function setMusicTrack(id){
   if(!MUSIC_TRACKS[id])return;
-  state.settings.musicTrack=id;state.settings.music=true;musicMenuOpen=false;save();
+  state.settings.musicTrack=id;state.settings.music=true;
+  closeMusicTrackMenu(true);save();
   window.CandyAudio?.setTrack(id);window.CandyAudio?.setMusic(true);
   updateMusicTrackUI();
   toast(`Музыка: ${MUSIC_TRACKS[id].name}`,'music');
+}
+function restoreMusicTrackMenu(){
+  const menu=$('#musicTrackList'),picker=$('.music-track-picker');
+  if(!menu)return;
+  if(picker){if(menu.parentElement!==picker)picker.appendChild(menu);}
+  else if(menu.parentElement===document.body)menu.remove();
+  ['position','left','top','right','bottom','width','max-width','max-height','overflow-y','z-index'].forEach(property=>menu.style.removeProperty(property));
+}
+function positionMusicTrackMenu(){
+  const menu=$('#musicTrackList'),trigger=$('[data-action="music-track-toggle"]');
+  if(!menu||!trigger||!musicMenuOpen||modalType!=='settings'||$('#modal')?.hidden)return;
+  // A portal escape is necessary here: both the modal and its scrollable list
+  // clip absolutely positioned descendants, even when their z-index is high.
+  if(menu.parentElement!==document.body)document.body.appendChild(menu);
+  menu.hidden=false;menu.style.position='fixed';menu.style.zIndex='1000';
+  ['left','top','right','bottom','width','max-width','max-height','overflow-y'].forEach(property=>menu.style.removeProperty(property));
+  const viewport=window.visualViewport;
+  const viewportWidth=viewport?.width||window.innerWidth,viewportHeight=viewport?.height||window.innerHeight;
+  const viewportLeft=viewport?.offsetLeft||0,viewportTop=viewport?.offsetTop||0;
+  const margin=8,gap=6;
+  const availableWidth=Math.max(1,viewportWidth-margin*2),availableHeight=Math.max(1,viewportHeight-margin*2);
+  menu.style.width=`${Math.min(menu.offsetWidth||210,availableWidth)}px`;
+  menu.style.maxWidth=`${availableWidth}px`;menu.style.maxHeight=`${availableHeight}px`;menu.style.overflowY='auto';
+  const triggerRect=trigger.getBoundingClientRect(),menuRect=menu.getBoundingClientRect();
+  const width=menuRect.width,height=menuRect.height;
+  const minLeft=viewportLeft+margin,maxLeft=viewportLeft+viewportWidth-width-margin;
+  const minTop=viewportTop+margin,maxTop=viewportTop+viewportHeight-height-margin;
+  let left=triggerRect.right-width;left=Math.max(minLeft,Math.min(left,Math.max(minLeft,maxLeft)));
+  let top=triggerRect.bottom+gap;
+  if(top>maxTop){
+    const above=triggerRect.top-gap-(viewportTop+margin);
+    top=above>=height?triggerRect.top-gap-height:maxTop;
+  }
+  top=Math.max(minTop,Math.min(top,Math.max(minTop,maxTop)));
+  menu.style.left=`${left}px`;menu.style.top=`${top}px`;
+  // Flush the portal's new fixed position before the browser paints it.
+  const settledRect=menu.getBoundingClientRect();
+  if(Math.abs(settledRect.height-height)>1){
+    const settledMaxTop=viewportTop+viewportHeight-settledRect.height-margin;
+    menu.style.top=`${Math.max(minTop,Math.min(top,Math.max(minTop,settledMaxTop)))}px`;
+  }
 }
 function updateMusicTrackUI(){
   const track=MUSIC_TRACKS[state.settings.musicTrack]||MUSIC_TRACKS.bloom;
@@ -119,13 +161,43 @@ function updateMusicTrackUI(){
   $$('[data-music-track-description]').forEach(el=>el.textContent=track.description);
   const trigger=$('[data-action="music-track-toggle"]');
   if(trigger)trigger.setAttribute('aria-expanded',String(musicMenuOpen));
-  const menu=$('#musicTrackList');if(menu)menu.hidden=!musicMenuOpen;
+  const menu=$('#musicTrackList');
+  if(menu){
+    menu.hidden=!musicMenuOpen;
+    if(musicMenuOpen)positionMusicTrackMenu();else restoreMusicTrackMenu();
+  }
   $$('[data-action="music-track"]').forEach(el=>{const selected=el.dataset.track===state.settings.musicTrack;el.classList.toggle('selected',selected);el.setAttribute('aria-selected',String(selected));});
 }
-function toggleMusicTrackMenu(){
-  musicMenuOpen=!musicMenuOpen;updateMusicTrackUI();
-  if(musicMenuOpen)setTimeout(()=>$('#musicTrackList [aria-selected="true"]')?.focus(),0);
+function closeMusicTrackMenu(returnFocus=false){
+  const wasOpen=musicMenuOpen;musicMenuOpen=false;updateMusicTrackUI();
+  if(returnFocus&&wasOpen)$('[data-action="music-track-toggle"]')?.focus();
 }
+function toggleMusicTrackMenu(){
+  if(musicMenuOpen){closeMusicTrackMenu(true);return;}
+  musicMenuOpen=true;updateMusicTrackUI();
+  requestAnimationFrame(scheduleMusicTrackMenuPosition);setTimeout(scheduleMusicTrackMenuPosition,80);
+  setTimeout(()=>{if(musicMenuOpen)$('#musicTrackList [aria-selected="true"]')?.focus();},0);
+}
+function modalFocusableElements(){
+  const content=$('#modalContent'),menu=musicMenuOpen?$('#musicTrackList'):null;
+  if(!content)return[];
+  const selector='button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex="0"]';
+  const visible=el=>el.getClientRects().length&&!el.closest('[hidden]');
+  const contentElements=$$(selector,content).filter(el=>visible(el)&&!el.closest('#musicTrackList'));
+  if(!menu||menu.hidden)return contentElements;
+  const menuElements=$$(selector,menu).filter(visible),trigger=$('[data-action="music-track-toggle"]',content);
+  const triggerIndex=contentElements.indexOf(trigger);
+  if(triggerIndex<0)return[...contentElements,...menuElements];
+  // Keep the portaled options next to their trigger in the keyboard order.
+  return[...contentElements.slice(0,triggerIndex+1),...menuElements,...contentElements.slice(triggerIndex+1)];
+}
+function scheduleMusicTrackMenuPosition(){requestAnimationFrame(()=>{if(musicMenuOpen)positionMusicTrackMenu();});}
+window.addEventListener('resize',scheduleMusicTrackMenuPosition);
+window.visualViewport?.addEventListener('resize',scheduleMusicTrackMenuPosition);
+window.visualViewport?.addEventListener('scroll',scheduleMusicTrackMenuPosition);
+window.addEventListener('load',scheduleMusicTrackMenuPosition);
+document.fonts?.ready?.then(scheduleMusicTrackMenuPosition);
+document.addEventListener('scroll',e=>{if(!musicMenuOpen)return;const menu=$('#musicTrackList');if(e.target===menu||menu?.contains(e.target))return;scheduleMusicTrackMenuPosition();},true);
 const systemDark=()=>{
   try{if(window.AndroidGame?.isSystemDark){const native=window.AndroidGame.isSystemDark();if(typeof native==='boolean')return native;}}catch{}
   return matchMedia('(prefers-color-scheme: dark)').matches;
@@ -712,7 +784,7 @@ function booster(id){
   const hints={hammer:'Выбери конфету для молотка',rainbow:'Выбери цвет для радуги',blast:'Выбери центр взрыва 3×3',storm:'Выбери цвет для супер-радуги'};
   if(activeBooster)toast(hints[id],id);
 }
-function startLevel(id){if(busy)return;cancelWheelSpin();clearTimeout(wheelAutoTimer);wheelAutoTimer=null;musicMenuOpen=false;state.lastQuestReward=null;const l=E.levelFor(id);if(!l||id>state.unlocked){toast('Сначала пройди предыдущие уровни','lock');return;}if(networkActive){if(id===MAX_LEVEL&&state.game.level===MAX_LEVEL&&state.game.status==='won'){toast('Финиш! Соревнование завершено','trophy');return;}if(id===state.game.level)startNetworkLevel(id,false);else toast('В онлайн-соревновании уровни идут автоматически','flag');return;}uiGeneration++;const attempts=networkActive?0:Math.max(0,Math.floor(Number(state.levelAttempts?.[id])||0));state.game=E.newGame(l,2026+id+attempts*1009,{attempt:attempts,failures:attempts});selected=null;activeBooster=null;hinted=[];focus={r:0,c:0};busy=false;closeModal();save();renderAll();resetHint();if(id>1)toast(`Уровень ${id}: ${l.name}`,'flag');}
+function startLevel(id){if(busy)return;cancelWheelSpin();clearTimeout(wheelAutoTimer);wheelAutoTimer=null;closeMusicTrackMenu();state.lastQuestReward=null;const l=E.levelFor(id);if(!l||id>state.unlocked){toast('Сначала пройди предыдущие уровни','lock');return;}if(networkActive){if(id===MAX_LEVEL&&state.game.level===MAX_LEVEL&&state.game.status==='won'){toast('Финиш! Соревнование завершено','trophy');return;}if(id===state.game.level)startNetworkLevel(id,false);else toast('В онлайн-соревновании уровни идут автоматически','flag');return;}uiGeneration++;const attempts=networkActive?0:Math.max(0,Math.floor(Number(state.levelAttempts?.[id])||0));state.game=E.newGame(l,2026+id+attempts*1009,{attempt:attempts,failures:attempts});selected=null;activeBooster=null;hinted=[];focus={r:0,c:0};busy=false;closeModal();save();renderAll();resetHint();if(id>1)toast(`Уровень ${id}: ${l.name}`,'flag');}
 function setNetworkActive(value){networkActive=!!value;if(networkActive)networkData();}
 function startNetworkLevel(id,resetProgress=false){const l=E.levelFor(Number(id));if(!l||busy)return false;networkActive=true;const previous=state.game.network?normalizeNetworkData(state.game.network):null,identity=previous?{name:previous.name,avatar:previous.avatar}:{},data=resetProgress||!previous?freshNetworkData():previous;data.name=identity.name||data.name;data.avatar=identity.avatar||data.avatar;data.finished=false;data.finishedAt=null;data.levelStartedAt=Date.now();uiGeneration++;state.game=E.newGame(l,2026+l.id,{attempt:0,failures:0});state.game.network=data;let networkId=0;for(const row of state.game.board)for(const piece of row)if(piece)piece.id=++networkId;selected=null;activeBooster=null;hinted=[];focus={r:0,c:0};busy=false;closeModal();save();renderAll();resetHint();return true;}
 function restart(){if(busy)return;if(state.lives===0)state.lives=5;startLevel(state.game.level);}
@@ -857,7 +929,7 @@ function prepareModalScroll(root){
   for(const el of root.querySelectorAll('.modal-list'))if(el!==scroller){el.classList.remove('modal-list');el.classList.add('modal-list-content');}
 }
 function modalHeader(title,subtitle='',emblem='sparkles',dismissible=true){return `${dismissible?`<button class="modal-close" data-action="close" aria-label="Закрыть">${icon('close')}</button>`:''}<div class="modal-header"><div class="modal-emblem">${icon(emblem)}</div><h2 id="modalTitle">${title}</h2>${subtitle?`<p>${subtitle}</p>`:''}</div>`;}
-function showModal(type){if(wheelSpinning&&type!=='wheel')return;if(!modalType)lastFocus=document.activeElement;if(type!=='settings')musicMenuOpen=false;modalType=type;const modal=$('#modal'),content=$('#modalContent');content.classList.toggle('wide',['map','achievements','quests'].includes(type));content.classList.toggle('wheel-modal',type==='wheel');content.classList.toggle('haptics-modal',type==='haptics');let html='';if(type==='map'){
+function showModal(type){if(wheelSpinning&&type!=='wheel')return;closeMusicTrackMenu();if(!modalType)lastFocus=document.activeElement;modalType=type;const modal=$('#modal'),content=$('#modalContent');content.classList.toggle('wide',['map','achievements','quests'].includes(type));content.classList.toggle('wheel-modal',type==='wheel');content.classList.toggle('haptics-modal',type==='haptics');let html='';if(type==='map'){
   const expanded=[];for(let id=61;id<=120;id++)expanded.push(id);
   const current=state.game.level,unlocked=state.unlocked;
   if(current>120||unlocked>120){const center=Math.max(121,current);for(let id=Math.max(121,center-5);id<=center+5;id++)if(!expanded.includes(id))expanded.push(id);}
@@ -912,6 +984,7 @@ function closeModal(){
   if(wheelSpinning)return;
   if(ensureTerminalModal())return;
   const modal=$('#modal');
+  closeMusicTrackMenu();
   if(!modalType&&modal.hidden)return;
   modalType=null;modal.hidden=true;document.body.style.overflow='';$$('.nav-item').forEach(el=>el.classList.toggle('active',el.dataset.action==='home'));lastFocus?.focus?.();lastFocus=null;resetHint();
 }
@@ -925,7 +998,7 @@ function reloadFromServer(){
   if(!window.CandyPWA?.hardReload){location.reload();return;}
   window.CandyPWA.hardReload().catch(()=>{if(button)button.disabled=false;toast('Не удалось обновить с сервера. Проверьте подключение.','refresh');});
 }
-function resetProgress(){cancelWheelSpin();clearTimeout(wheelAutoTimer);wheelAutoTimer=null;musicMenuOpen=false;window.OnlineBloom?.resetOptIn?.();if(networkActive){toast('Сброс недоступен во время онлайн-соревнования','lock');return;}uiGeneration++;state=defaultState();selected=null;activeBooster=null;busy=false;hinted=[];save();applyTheme();applyFontSize();window.CandyAudio?.setVolume(state.settings.musicVolume);music();closeModal();renderAll();toast('Новое сладкое приключение начинается!','sparkles');}
+function resetProgress(){cancelWheelSpin();clearTimeout(wheelAutoTimer);wheelAutoTimer=null;closeMusicTrackMenu();window.OnlineBloom?.resetOptIn?.();if(networkActive){toast('Сброс недоступен во время онлайн-соревнования','lock');return;}uiGeneration++;state=defaultState();selected=null;activeBooster=null;busy=false;hinted=[];save();applyTheme();applyFontSize();window.CandyAudio?.setVolume(state.settings.musicVolume);music();closeModal();renderAll();toast('Новое сладкое приключение начинается!','sparkles');}
 function action(name,el){switch(name){case'home':if(ensureTerminalModal())break;closeModal();break;case'map':showModal('map');if(el?.dataset.world)setTimeout(()=>$(`#map-world-${el.dataset.world}`)?.scrollIntoView({block:'nearest'}),50);break;case'quests':case'achievements':case'settings':case'help':case'shop':case'lives':case'reset-confirm':showModal(name);break;case'close':if(ensureTerminalModal())break;closeModal();break;case'pause':if(ensureTerminalModal())break;if(busy)return;showModal('pause');break;case'level':startLevel(Number(el.dataset.level));break;case'restart':restart();break;case'next':if(state.game.status==='won')startLevel(state.game.level+1);break;case'booster':booster(el.dataset.booster);break;case'hint':hint();break;case'daily':dailyGift();break;case'wheel':if(wheelSpinning)return;clearTimeout(wheelAutoTimer);wheelAutoTimer=null;if(el?.dataset.source)spinWheelAction(el.dataset.source);else showModal('wheel');break;case'claim-quest':case'claim-challenge':claimQuest(el.dataset.id);break;case'buy':buy(el.dataset.id);break;case'setting':setSetting(el.dataset.setting);break;case'music-track-toggle':toggleMusicTrackMenu();break;case'music-track':setMusicTrack(el.dataset.track);break;case'haptics-settings':showModal('haptics');break;case'haptic-test':clearTimeout(hapticPreviewTimer);haptic();toast('Тестовый импульс отправлен','vibrate');break;case'theme':setTheme(el.dataset.theme);break;case'sound':setSetting('sound');sound('select');break;case'fullscreen':toggleFullscreen();break;case'refill':if(state.lives>=5)return;state.lives=5;state.lastLifeAt=Date.now();save();renderHeader();closeModal();toast('Жизни восстановлены!','heart');break;case'extra-moves':if(state.game.status!=='lost'||state.coins<60)return;state.coins-=60;state.game.moves+=5;state.game.status='playing';save();closeModal();renderAll();toast('Ещё 5 сладких ходов!','refresh');break;case'reset':resetProgress();break;case'reload':reloadFromServer();break;}}
 function init(){if(state.wheel?.lastRewardIndex!=null)wheelRotation=(360-(state.wheel.lastRewardIndex*45+22.5))%360;document.documentElement.classList.toggle('native-android',!!window.AndroidGame);resetDaily();lifeTick();window.CandyAudio?.init({sound:state.settings.sound,music:state.settings.music,track:state.settings.musicTrack,volume:state.settings.musicVolume});applyTheme();applyFontSize();window.addEventListener('native-theme',()=>{if(state.settings.theme==='system')applyTheme();});const themeMedia=matchMedia('(prefers-color-scheme: dark)');const themeChanged=()=>{if(state.settings.theme==='system')applyTheme();};if(themeMedia.addEventListener)themeMedia.addEventListener('change',themeChanged);else themeMedia.addListener(themeChanged);$('#art-defs').innerHTML=A.defs;$('#giftArt').innerHTML=A.gift;$('#worldIllustration').innerHTML=A.world();$$('[data-icon]').forEach(el=>el.innerHTML=icon(el.dataset.icon));$$('[data-booster-art]').forEach(el=>el.innerHTML=A.booster(el.dataset.boosterArt));renderAll();resetHint();music();if(window.AndroidGame){try{fullscreen=window.AndroidGame.isFullscreen();renderHeader();}catch{}}document.addEventListener('click',e=>{const b=e.target.closest('[data-action]');if(b&&!b.disabled)action(b.dataset.action,b);});$('#board').addEventListener('click',e=>{if(suppressClick){suppressClick=false;return;}const cell=e.target.closest('.cell');if(cell)selectCell(Number(cell.dataset.r),Number(cell.dataset.c));});$('#board').addEventListener('pointerdown',e=>{
   if(!e.isPrimary||(e.pointerType==='mouse'&&e.button!==0))return;
@@ -942,11 +1015,11 @@ $('#board').addEventListener('pointermove',e=>{
 });
 $('#board').addEventListener('pointerup',e=>finishDrag(e));
 $('#board').addEventListener('pointercancel',e=>finishDrag(e,true));
-$('#board').addEventListener('keydown',e=>{if(ensureTerminalModal())return;const moves={ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]};if(moves[e.key]){e.preventDefault();const [dr,dc]=moves[e.key];focus={r:Math.max(0,Math.min(7,focus.r+dr)),c:Math.max(0,Math.min(7,focus.c+dc))};renderBoard();$(`[data-r="${focus.r}"][data-c="${focus.c}"]`).focus();}if(e.key==='Escape'){if(ensureTerminalModal())return;selected=null;activeBooster=null;renderAll();}});$('#modal').addEventListener('click',e=>{if(e.target===$('#modal'))closeModal();});document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(ensureTerminalModal())return;if(!$('#modal').hidden)closeModal();else{selected=null;activeBooster=null;renderAll();}}if(e.key==='Tab'&&modalType){const focusable=$$('button:not(:disabled),input:not(:disabled),[tabindex="0"]',$('#modalContent'));if(!focusable.length)return;const first=focusable[0],last=focusable[focusable.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});document.addEventListener('click',e=>{if(musicMenuOpen&&!e.target.closest('.music-track-picker')){musicMenuOpen=false;updateMusicTrackUI();}});document.addEventListener('keydown',e=>{
+$('#board').addEventListener('keydown',e=>{if(ensureTerminalModal())return;const moves={ArrowUp:[-1,0],ArrowDown:[1,0],ArrowLeft:[0,-1],ArrowRight:[0,1]};if(moves[e.key]){e.preventDefault();const [dr,dc]=moves[e.key];focus={r:Math.max(0,Math.min(7,focus.r+dr)),c:Math.max(0,Math.min(7,focus.c+dc))};renderBoard();$(`[data-r="${focus.r}"][data-c="${focus.c}"]`).focus();}if(e.key==='Escape'){if(ensureTerminalModal())return;selected=null;activeBooster=null;renderAll();}});$('#modal').addEventListener('click',e=>{if(e.target===$('#modal'))closeModal();});document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(ensureTerminalModal())return;if(!$('#modal').hidden)closeModal();else{selected=null;activeBooster=null;renderAll();}}if(e.key==='Tab'&&modalType){const focusable=modalFocusableElements();if(!focusable.length)return;const current=focusable.indexOf(document.activeElement);e.preventDefault();const next=current<0?(e.shiftKey?focusable.length-1:0):(current+(e.shiftKey?-1:1)+focusable.length)%focusable.length;focusable[next].focus();}});document.addEventListener('click',e=>{if(!musicMenuOpen)return;if(e.target.closest?.('.music-track-picker,#musicTrackList'))return;closeMusicTrackMenu();});document.addEventListener('keydown',e=>{
   if(!musicMenuOpen)return;
-  if(e.key==='Escape'){e.preventDefault();e.stopPropagation();musicMenuOpen=false;updateMusicTrackUI();return;}
+  if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closeMusicTrackMenu(true);return;}
   if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
-  const options=$$('[data-action="music-track"]');if(!options.length)return;
+  const menu=$('#musicTrackList'),options=menu?$$('[data-action="music-track"]',menu):[];if(!options.length)return;
   e.preventDefault();const current=options.indexOf(document.activeElement);let next=e.key==='Home'?0:e.key==='End'?options.length-1:current<0?0:(current+(e.key==='ArrowDown'?1:-1)+options.length)%options.length;options[next].focus();
  },true);document.addEventListener('fullscreenchange',()=>{fullscreen=!!document.fullscreenElement;document.body.classList.toggle('focus-mode',fullscreen);renderHeader();});window.addEventListener('native-window',e=>{fullscreen=!!e.detail?.fullscreen;document.body.classList.toggle('focus-mode',fullscreen);renderHeader();});document.addEventListener('visibilitychange',()=>{document.body.classList.toggle('page-hidden',document.hidden);if(document.hidden){clearTimeout(hintTimer);window.CandyAudio?.setVisible(false);}else{resetDaily();lifeTick();resetHint();window.CandyAudio?.setVisible(true);music();}});document.addEventListener('change',e=>{if(e.target.matches('[data-action="font-size"]'))setFontSize(e.target.value);if(e.target.matches('[data-action="haptic-duration"],[data-action="haptic-strength"]'))updateHapticSetting(e.target,true);});document.addEventListener('input',e=>{if(e.target.matches('[data-action="font-size"]'))setFontSize(e.target.value);if(e.target.matches('[data-action="music-volume"]')){state.settings.musicVolume=Number(e.target.value)/100;window.CandyAudio?.setVolume(state.settings.musicVolume);save();}if(e.target.matches('[data-action="haptic-duration"],[data-action="haptic-strength"]'))updateHapticSetting(e.target,false);});window.addEventListener('beforeunload',save);setInterval(lifeTick,30000);save();ensureTerminalModal();}
 init();

@@ -458,3 +458,97 @@ html[data-theme="light"] .modal-header p{
 .achievement-reward{display:flex;align-items:center;justify-content:center;gap:4px;margin-top:6px;color:#9460c6;font-size:0.5625rem;font-weight:900}
 .achievement-reward .icon{width:14px;height:14px}
 html[data-theme="dark"] .achievement-reward{color:#e2d0ef}
+
+/* Isolated review stand: preserve the original visual system by default. */
+.modal-list>*,.modal-list-content>*{flex-shrink:0}
+.wheel-visual{flex:0 0 auto;aspect-ratio:1/1}
+html[data-layout-fit="true"]{height:100%;min-height:0;overflow:hidden}
+html[data-layout-fit="true"] body{height:100dvh;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+html[data-layout-fit="true"] .topbar{flex:0 0 auto}
+html[data-layout-fit="true"] .game-layout{flex:1 1 auto;width:100%;min-height:0;min-width:0;margin-bottom:0;overflow:hidden;grid-template-rows:minmax(0,1fr);align-items:stretch}
+html[data-layout-fit="true"] .footer{flex:0 0 auto}
+html[data-layout-fit="true"] .game-column{min-height:0;min-width:0;display:flex;flex-direction:column}
+html[data-layout-fit="true"] .game-column>*:not(.board-wrap){flex-shrink:0}
+html[data-layout-fit="true"] .board-wrap{width:var(--board-size,100%);max-width:100%;flex:0 0 var(--board-size,auto)}
+html[data-layout-fit="true"] .left-sidebar,html[data-layout-fit="true"] .right-sidebar{min-height:0;overflow:hidden}
+html[data-layout-fit="true"] section.panel{min-height:0;overflow:hidden}
+html[data-layout-fit="true"] section.panel.panel-scrollable{overflow-x:hidden;overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;scrollbar-width:thin;scrollbar-color:#d9b7f4 transparent;overscroll-behavior:contain}
+html[data-layout-mode="mobile"] .game-layout{display:flex;flex-direction:column}
+html[data-layout-mode="mobile"] .game-column{flex:1 1 auto}
+html[data-layout-fit="true"][data-layout-mode="landscape"] .game-column{display:grid;height:100%}
+
+/* Keep the original block margins. Only put the two text actions side by side. */
+html[data-layout-fit="true"]:not([data-layout-mode="landscape"]) .boosters{row-gap:12px}
+html[data-layout-fit="true"]:not([data-layout-mode="landscape"]) .boosters .hint-button{grid-column:span 3;flex-direction:row;justify-content:center;margin:0}
+
+/* Short phone screens get a modest reduction, not a miniature redesign. */
+html[data-layout-fit="true"][data-layout-mode="mobile"][data-layout-short="true"] .topbar,html[data-layout-fit="true"][data-layout-mode="mobile"][data-layout-short="true"] .focus-mode .topbar{height:calc(52px + var(--safe-top))}
+html[data-layout-fit="true"][data-layout-mode="mobile"][data-layout-short="true"] .navigation{height:52px;padding-top:3px;padding-bottom:calc(3px + var(--safe-bottom))}
+html[data-layout-fit="true"][data-layout-mode="mobile"][data-layout-short="true"] .game-layout,html[data-layout-fit="true"][data-layout-mode="mobile"][data-layout-short="true"] .focus-mode .game-layout{padding-bottom:calc(64px + var(--safe-bottom))}
+html[data-layout-fit="true"][data-layout-mode="mobile"][data-layout-short="true"] .hud-card{height:65px;min-height:65px}
+html[data-layout-fit="true"][data-layout-mode="mobile"][data-layout-short="true"] .target-card.combined{min-height:65px}
+html[data-layout-fit="true"][data-layout-mode="mobile"][data-layout-short="true"] .booster-button{min-height:48px}
+html[data-layout-fit="true"][data-layout-mode="mobile"][data-layout-ultra="true"] .board-hint{display:none}
+
+/* The old landscape rules are retained; only their conflicting header is fixed. */
+html[data-layout-fit="true"][data-layout-mode="landscape"] .topbar,html[data-layout-fit="true"][data-layout-mode="landscape"] .focus-mode .topbar{height:56px;min-height:56px;padding:0 14px;display:flex;flex-wrap:nowrap;gap:8px}
+html[data-layout-fit="true"][data-layout-mode="landscape"] .brand-icon{width:36px;height:36px}
+html[data-layout-fit="true"][data-layout-mode="landscape"] .brand-type{font-size:1.25rem}
+html[data-layout-fit="true"][data-layout-mode="landscape"] .brand-type small{display:none}
+html[data-layout-fit="true"][data-layout-mode="landscape"] .navigation{position:static;order:initial;flex:1 1 auto;height:auto;padding:0;background:none;border:0;box-shadow:none;justify-content:center}
+html[data-layout-fit="true"][data-layout-mode="landscape"] .nav-item{flex-direction:row;min-width:0;padding:7px 9px;font-size:.625rem}
+html[data-layout-fit="true"][data-layout-mode="landscape"] .header-tools{margin-left:0}
+html[data-layout-fit="true"][data-layout-mode="landscape"] .game-layout{margin-top:10px}
+html[data-layout-fit="true"][data-layout-mode="landscape"][data-layout-ultra="true"] .board-hint{display:none}
+html[data-layout-fit="true"][data-layout-mode="landscape"][data-layout-ultra="true"] .game-column{row-gap:6px}
+html[data-layout-fit="true"][data-layout-mode="landscape"][data-layout-ultra="true"] .hud-card{height:62px;min-height:62px}
+
+/* Modal compaction is strictly for short viewports, never for every screen. */
+html[data-layout-short="true"] .modal-backdrop{padding:10px}
+html[data-layout-short="true"] .modal{padding:18px;max-height:94dvh}
+html[data-layout-short="true"] .modal-header{margin-bottom:10px}
+html[data-layout-short="true"] .modal-emblem{width:44px;height:44px;margin-bottom:6px;border-radius:14px}
+html[data-layout-short="true"] .modal-emblem .icon{width:24px;height:24px}
+html[data-layout-short="true"] .modal-header h2{font-size:1.35rem}
+html[data-layout-short="true"] .modal-header p{font-size:.7rem;margin-top:3px}
+html[data-layout-short="true"] .wheel-actions{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+html[data-layout-short="true"] .wheel-actions button{min-width:0;min-height:38px;padding:8px 9px;font-size:.6875rem;line-height:1.15;white-space:normal}
+html[data-layout-short="true"] .wheel-visual{width:var(--wheel-size,180px);height:var(--wheel-size,180px);border-width:var(--wheel-border-size,9px);margin:var(--wheel-margin,8px) auto var(--wheel-bottom-margin,12px)}
+html[data-layout-short="true"] .wheel-segment-label{transform:translate(-50%,-50%) rotate(var(--wheel-angle)) translateY(calc(0px - var(--wheel-label-offset,56px))) rotate(calc(0deg - var(--wheel-angle)))}
+html[data-layout-short="true"] .wheel-hub{width:var(--wheel-hub-size,40px);height:var(--wheel-hub-size,40px);font-size:var(--wheel-hub-font,1.4rem)}
+html[data-layout-short="true"] .wheel-prize-icon{width:var(--wheel-icon-size,24px);height:var(--wheel-icon-size,24px)}
+html[data-layout-short="true"] .wheel-description{margin-bottom:10px;font-size:.675rem;line-height:1.4}
+html[data-layout-short="true"] .modal-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
+html[data-layout-short="true"] .modal-actions button:only-child{grid-column:1/-1}
+html[data-layout-short="true"] .modal-actions button{min-height:38px;padding:8px 10px}
+html[data-layout-short="true"][data-layout-ultra="true"] .modal{padding:12px;max-height:96dvh}
+html[data-layout-short="true"][data-layout-ultra="true"] .modal-header{margin-bottom:6px}
+html[data-layout-short="true"][data-layout-ultra="true"] .modal-header p{display:none}
+html[data-layout-short="true"][data-layout-ultra="true"] .modal-emblem{width:36px;height:36px;margin-bottom:4px}
+html[data-layout-short="true"][data-layout-ultra="true"] .modal-actions{margin-top:8px}
+html[data-layout-short="true"][data-layout-ultra="true"] .modal-actions button,html[data-layout-short="true"][data-layout-ultra="true"] .wheel-actions button{min-height:32px;padding:5px 7px}
+
+/* Very narrow short phones: remove only secondary text, keep title and controls. */
+html[data-layout-fit="true"][data-layout-mode="mobile"][data-layout-tight="true"] .level-kicker{display:none}
+html[data-layout-fit="true"][data-layout-mode="mobile"][data-layout-tight="true"] .level-heading{margin-bottom:8px}
+html[data-layout-fit="true"][data-layout-mode="mobile"][data-layout-tight="true"] .board-hint{display:none}
+
+/* Light-theme secondary labels stay readable over the pastel artwork. */
+html:not([data-theme="dark"]) .footer,
+html:not([data-theme="dark"]) .offline-note,
+html:not([data-theme="dark"]) .board-hint,
+html:not([data-theme="dark"]) .tip-panel p{color:#65407d}
+html:not([data-theme="dark"]) .footer button,
+html:not([data-theme="dark"]) .hint-button,
+html:not([data-theme="dark"]) .wheel-hint-button{color:#5f3b76}
+html:not([data-theme="dark"]) .tip-panel b{color:#5f3b76}
+
+/* Extremely short windows still need a usable settings scroll area. Keep the
+   title, but collapse only the decorative header when the list has no room. */
+@media(max-height:180px){
+  html[data-layout-ultra="true"] .modal-header{display:flex;align-items:center;justify-content:center;gap:6px;margin-bottom:4px}
+  html[data-layout-ultra="true"] .modal-emblem{display:none}
+  html[data-layout-ultra="true"] .modal-header h2{font-size:1rem}
+  html[data-layout-ultra="true"] .modal-header p{display:none}
+  html[data-layout-ultra="true"] .danger-button{margin-top:6px}
+}

@@ -62,6 +62,9 @@
     }
   };
   const track = () => TRACKS[currentTrack] || TRACKS.bloom;
+  // The header sound control is a master mute: keep the music preference, but
+  // do not schedule or leave audible music nodes while sound is disabled.
+  const canPlayMusic = () => musicOn && soundOn && visible;
 
   function ensure() {
     if (context) return context;
@@ -70,7 +73,7 @@
     try {
       context = new AC();
       master = context.createGain();
-      master.gain.value = volume;
+      master.gain.value = soundOn ? volume : 0;
       const compressor = context.createDynamicsCompressor();
       compressor.threshold.value = -18;
       compressor.knee.value = 18;
@@ -143,7 +146,7 @@
   }
 
   function schedule() {
-    if (!context || !musicOn || !visible || context.state !== 'running') return;
+    if (!context || !canPlayMusic() || context.state !== 'running') return;
     while (nextTime < context.currentTime + .45) {
       scheduleStep(step, nextTime);
       nextTime += track().step;
@@ -152,7 +155,7 @@
   }
 
   function start() {
-    if (!musicOn || !visible || timer) return;
+    if (!canPlayMusic() || timer) return;
     const c = ensure();
     if (!c || c.state !== 'running') return;
     nextTime = c.currentTime + .06;
@@ -171,7 +174,7 @@
   function bindUnlock() {
     if (unlockBound) return;
     unlockBound = true;
-    const unlock = () => { ensure(); resume().then(() => { if (musicOn) start(); }); };
+    const unlock = () => { ensure(); resume().then(() => { if (canPlayMusic()) start(); }); };
     root.document.addEventListener('pointerdown', unlock, { once: true });
     root.document.addEventListener('keydown', unlock, { once: true });
   }
@@ -186,31 +189,47 @@
 
   function setMusic(on) {
     musicOn = !!on;
-    if (!musicOn) { stop(); return; }
+    if (!canPlayMusic()) { stop(); return; }
     ensure(); bindUnlock();
-    resume().then(ok => { if (ok && musicOn) start(); });
+    resume().then(ok => { if (ok && canPlayMusic()) start(); });
   }
 
   function setTrack(id) {
     if (!TRACKS[id]) return false;
     if (id !== currentTrack) { currentTrack = id; stop(); step = 0; }
-    if (musicOn) {
+    if (canPlayMusic()) {
       ensure(); bindUnlock();
-      resume().then(ok => { if (ok && musicOn) start(); });
+      resume().then(ok => { if (ok && canPlayMusic()) start(); });
     }
     return true;
   }
 
   function setVisible(on) {
     visible = !!on;
-    if (!visible) stop();
-    else if (musicOn) resume().then(ok => { if (ok && musicOn) start(); });
+    if (!canPlayMusic()) stop();
+    else resume().then(ok => { if (ok && canPlayMusic()) start(); });
   }
 
-  function setSound(on) { soundOn = !!on; }
+  function setSound(on) {
+    soundOn = !!on;
+    if (master && context) {
+      master.gain.cancelScheduledValues(context.currentTime);
+      if (soundOn) master.gain.setTargetAtTime(volume, context.currentTime, .01);
+      else master.gain.setValueAtTime(0, context.currentTime);
+    }
+    if (!soundOn) { stop(); return; }
+    if (canPlayMusic()) {
+      ensure(); bindUnlock();
+      resume().then(ok => { if (ok && canPlayMusic()) start(); });
+    }
+  }
   function setVolume(value) {
     volume = Math.max(0, Math.min(1, Number(value) || 0));
-    if (master && context) master.gain.setTargetAtTime(volume, context.currentTime, .03);
+    if (master && context) {
+      master.gain.cancelScheduledValues(context.currentTime);
+      if (soundOn) master.gain.setTargetAtTime(volume, context.currentTime, .03);
+      else master.gain.setValueAtTime(0, context.currentTime);
+    }
   }
 
   function sfx(kind) {
