@@ -399,6 +399,10 @@
         : `<div class="setting-copy online-setting-copy"><strong>Сетевая игра</strong><small class="online-setting-status">Офлайн-игра доступна • сервер проверяется по кнопке</small></div><div class="online-setting-actions"><button class="online-qr-button" data-online-action="profile">Имя и аватар</button><button class="online-qr-button" data-online-action="pwa">PWA</button><button class="online-qr-button" data-online-action="offline" hidden>Играть офлайн</button>${renderSite ? '<button class="online-qr-button" data-online-action="host">Создать матч</button>' : ''}<button class="online-qr-button" data-online-action="join">Присоединиться к игре</button></div>`;
       list.append(row);
     }
+    const reloadButton=$('#modalContent .pwa-reload-button');
+    const pwaButton=row.querySelector('[data-online-action="pwa"]');
+    const actions=row.querySelector('.online-setting-actions');
+    if(reloadButton&&pwaButton&&actions&&reloadButton.parentElement!==actions)pwaButton.insertAdjacentElement('afterend',reloadButton);
     updateSettingsRow();
     removeLegacyJoinHeader();
   }

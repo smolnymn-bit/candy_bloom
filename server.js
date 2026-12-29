@@ -628,11 +628,12 @@ function serveStatic(request, response, url) {
       return sendJson(response, 404, {ok: false, error: 'Файл не найден'});
     }
     const extension = path.extname(file).toLowerCase();
-    const noCache = file.endsWith('index.html') || file.endsWith('sw.js') || file.endsWith('manifest.webmanifest');
     response.writeHead(200, {
       'Content-Type': MIME[extension] || 'application/octet-stream',
       'Content-Length': stat.size,
-      'Cache-Control': noCache ? 'no-cache' : 'public, max-age=3600',
+      // The service worker provides cache-first offline loads; HTTP caches must not
+      // keep an old shell alive when the user explicitly reloads from the server.
+      'Cache-Control': 'no-cache',
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer'
     });
